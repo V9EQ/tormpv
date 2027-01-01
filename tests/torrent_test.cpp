@@ -1,0 +1,168 @@
+#include "stream.hpp"
+
+#include <gtest/gtest.h>
+#include <libtorrent/create_torrent.hpp>
+#include <libtorrent/load_torrent.hpp>
+#include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/torrent_status.hpp>
+
+#include <chrono>
+#include <fstream>
+#include <future>
+#include <thread>
+
+namespace {
+namespace lt = libtorrent;
+namespace fs = std::filesystem;
+using namespace tormpv;
+using namespace std::chrono_literals;
+
+lt::settings_pack loopback() {
+    auto settings = network_settings();
+    settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+    settings.set_str(lt::settings_pack::outgoing_interfaces, "127.0.0.1");
+    settings.set_bool(lt::settings_pack::enable_dht, false);
+    settings.set_bool(lt::settings_pack::enable_lsd, false);
+    settings.set_bool(lt::settings_pack::enable_upnp, false);
+    settings.set_bool(lt::settings_pack::enable_natpmp, false);
+    return settings;
+}
+
+template <class Predicate> bool await(Predicate ready) {
+    const auto end = std::chrono::steady_clock::now() + 8s;
+    while (!ready()) {
+        if (std::chrono::steady_clock::now() > end)
+            return false;
+        std::this_thread::sleep_for(20ms);
+    }
+    return true;
+}
+
+TEST(Cache, SeparatePrivateDirectories) {
+    CacheDir first(fs::temp_directory_path());
+    fs::path other;
+    {
+        CacheDir second(first.path());
+        other = second.path();
+        EXPECT_EQ(fs::status(other).permissions() & fs::perms::others_all, fs::perms::none);
+        std::ofstream(other / "data") << "temporary";
+    }
+    EXPECT_FALSE(fs::exists(other));
+    EXPECT_TRUE(fs::exists(first.path()));
+}
+
+TEST(Selection, LargestOrExplicitIndex) {
+    const std::vector<Video> files{{2, "sample.mp4", 0, 10}, {4, "movie.mkv", 10, 100}};
+    EXPECT_EQ(select_video(files, {}).index, 4);
+    EXPECT_EQ(select_video(files, 2).index, 2);
+    EXPECT_THROW(select_video(files, 1), std::runtime_error);
+    EXPECT_THROW(select_video({}, {}), std::runtime_error);
+    EXPECT_TRUE(is_torrent("film.TORRENT"));
+    EXPECT_TRUE(is_torrent("MAGNET:?xt=urn:btih:abc"));
+    EXPECT_FALSE(is_torrent("movie.mkv"));
+}
+
+class Swarm : public ::testing::Test {
+  protected:
+    CacheDir root{fs::temp_directory_path()};
+    CacheDir cache{root.path()};
+    fs::path source = root.path() / "fixture.torrent";
+    std::string movie = std::string(6 * 1024 * 1024 + 51, ' ');
+    lt::session seed{loopback()};
+    lt::session client{loopback()};
+    lt::torrent_handle handle;
+
+    void SetUp() override {
+        for (std::size_t i = 0; i < movie.size(); ++i)
+            movie[i] = char((i * 31 + i / 1024) % 251);
+        fs::create_directory(root.path() / "show");
+        std::ofstream(root.path() / "show/a.txt") << "prefix";
+        std::ofstream(root.path() / "show/b.MKV", std::ios::binary) << movie;
+        std::ofstream(root.path() / "show/c.mp4") << std::string(512 * 1024, 'x');
+        lt::create_torrent torrent({{"show/a.txt", 6},
+                                    {"show/b.MKV", std::int64_t(movie.size())},
+                                    {"show/c.mp4", 512 * 1024}},
+                                   16384, lt::create_torrent::v1_only);
+        lt::set_piece_hashes(torrent, root.path().string());
+        auto bytes = torrent.generate_buf();
+        std::ofstream(source, std::ios::binary).write(bytes.data(), bytes.size());
+    }
+
+    void connect(bool magnet) {
+        auto params = lt::load_torrent_file(source.string());
+        params.save_path = root.path();
+        params.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
+        auto seeder = seed.add_torrent(params);
+        ASSERT_TRUE(await([&] { return seeder.status().is_seeding && seed.listen_port() != 0; }));
+        auto input = parse_source(magnet ? lt::make_magnet_uri(params) : source.string());
+        input.save_path = cache.path();
+        handle = client.add_torrent(input);
+        handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
+        ASSERT_TRUE(await([&] { return handle.status().has_metadata; }));
+        ASSERT_EQ(handle.status().total_payload_download, 0);
+    }
+};
+
+TEST_F(Swarm, ReadsUnalignedFileAndSeeksWithoutDownloadingTheMiddle) {
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    auto files = videos(*handle.torrent_file());
+    ASSERT_EQ(files.size(), 2U);
+    const auto file = select_video(files, {});
+    ASSERT_EQ(file.offset, 6);
+    Stream stream(client, handle, file);
+    std::array<char, 32768> buffer{};
+    const auto n = stream.read(buffer);
+    ASSERT_EQ(n, 16384 - 6);
+    EXPECT_EQ(std::string_view(buffer.data(), n), std::string_view(movie).substr(0, n));
+    EXPECT_EQ(stream.seek(file.size - 40), file.size - 40);
+    ASSERT_EQ(stream.read(buffer), 40);
+    EXPECT_EQ(std::string_view(buffer.data(), 40),
+              std::string_view(movie).substr(movie.size() - 40));
+    EXPECT_EQ(stream.read(buffer), 0);
+    EXPECT_EQ(stream.seek(-1), -1);
+    EXPECT_EQ(stream.seek(file.size + 1), -1);
+    EXPECT_EQ(stream.seek(11), 11);
+    EXPECT_EQ(stream.read(buffer), n - 11);
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{200}), lt::dont_download);
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{400}), lt::dont_download);
+}
+
+TEST_F(Swarm, ResolvesMagnetAndReadsFromSeed) {
+    ASSERT_NO_FATAL_FAILURE(connect(true));
+    Stream stream(client, handle, select_video(videos(*handle.torrent_file()), {}));
+    std::array<char, 100> buffer{};
+    ASSERT_EQ(stream.read(buffer), 100);
+    EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
+}
+
+TEST_F(Swarm, SlidesWindowAcrossAnEntireFile) {
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    Stream stream(client, handle, select_video(videos(*handle.torrent_file()), {}));
+    std::array<char, 65536> buffer{};
+    std::size_t position = 0;
+    while (position < movie.size()) {
+        const auto n = stream.read(buffer);
+        ASSERT_GT(n, 0);
+        ASSERT_EQ(std::string_view(buffer.data(), n), std::string_view(movie).substr(position, n));
+        position += n;
+    }
+    EXPECT_EQ(stream.read(buffer), 0);
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{400}));
+}
+
+TEST_F(Swarm, CancelsBlockedReadWithoutPeers) {
+    auto input = parse_source(source.string());
+    input.save_path = cache.path();
+    handle = client.add_torrent(input);
+    Stream stream(client, handle, select_video(videos(*input.ti), {}));
+    auto read = std::async(std::launch::async, [&] {
+        std::array<char, 10> buffer{};
+        return stream.read(buffer);
+    });
+    EXPECT_EQ(read.wait_for(100ms), std::future_status::timeout);
+    stream.cancel();
+    EXPECT_EQ(read.wait_for(1s), std::future_status::ready);
+    EXPECT_EQ(read.get(), -1);
+}
+} // namespace

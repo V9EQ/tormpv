@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.20)
+project(tormpv VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+find_package(PkgConfig REQUIRED)
+find_path(BOOST_INCLUDE_DIR boost/config.hpp HINTS "${PROJECT_SOURCE_DIR}/build-deps/usr/include" REQUIRED)
+pkg_check_modules(Libtorrent REQUIRED IMPORTED_TARGET libtorrent-rasterbar>=2.1)
+
+add_library(tormpv_core STATIC src/torrent.cpp src/stream.cpp)
+target_compile_features(tormpv_core PUBLIC cxx_std_20)
+target_compile_options(tormpv_core PRIVATE -Wall -Wextra -Wpedantic)
+target_include_directories(tormpv_core PUBLIC src)
+target_include_directories(tormpv_core SYSTEM PUBLIC "${BOOST_INCLUDE_DIR}")
+target_link_libraries(tormpv_core PUBLIC PkgConfig::Libtorrent)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(GTest CONFIG REQUIRED)
+    add_executable(tormpv_tests tests/torrent_test.cpp)
+    target_link_libraries(tormpv_tests PRIVATE tormpv_core GTest::gtest_main)
+    include(GoogleTest)
+    gtest_discover_tests(tormpv_tests PROPERTIES TIMEOUT 30)
+endif()
