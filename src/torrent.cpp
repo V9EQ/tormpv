@@ -1,4 +1,5 @@
 #include "torrent.hpp"
+#include "paths.hpp"
 
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/load_torrent.hpp>
@@ -17,9 +18,9 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <stdlib.h>
-#include <string.h>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -41,7 +42,7 @@ static std::string lowercase(std::string text) {
 bool is_magnet(const std::string& source) { return lowercase(source.substr(0, 8)) == "magnet:?"; }
 
 bool is_torrent(const std::string& source) {
-    return is_magnet(source) || lowercase(fs::path(source).extension()) == ".torrent";
+    return is_magnet(source) || lowercase(utf8_path(native_path(source).extension())) == ".torrent";
 }
 
 lt::add_torrent_params parse_source(const std::string& source) {
@@ -114,7 +115,7 @@ std::vector<Video> videos(const lt::torrent_info& info) {
             (files.file_flags(i) & lt::file_storage::flag_symlink))
             continue;
         auto path = files.file_path(i);
-        const auto ext = lowercase(fs::path(path).extension());
+        const auto ext = lowercase(utf8_path(native_path(path).extension()));
         if (std::ranges::find(formats, ext) == std::end(formats))
             continue;
         // Metadata is untrusted. Do not print terminal escape sequences from filenames.
@@ -127,6 +128,33 @@ std::vector<Video> videos(const lt::torrent_info& info) {
     return result;
 }
 
+// Compare runs of digits by magnitude without parsing unbounded filenames as integers.
+static bool natural_less(std::string_view a, std::string_view b) {
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    while (!a.empty() && !b.empty()) {
+        if (digit(a.front()) && digit(b.front())) {
+            const auto left = a.substr(0, a.find_first_not_of("0123456789"));
+            const auto right = b.substr(0, b.find_first_not_of("0123456789"));
+            const auto x = left.substr(std::min(left.size(), left.find_first_not_of('0')));
+            const auto y = right.substr(std::min(right.size(), right.find_first_not_of('0')));
+            if (x.size() != y.size())
+                return x.size() < y.size();
+            if (x != y)
+                return x < y;
+            if (left.size() != right.size())
+                return left.size() < right.size();
+            a.remove_prefix(left.size());
+            b.remove_prefix(right.size());
+        } else {
+            if (a.front() != b.front())
+                return a < b;
+            a.remove_prefix(1);
+            b.remove_prefix(1);
+        }
+    }
+    return a.empty() && !b.empty();
+}
+
 std::vector<Video> playlist(std::vector<Video> files, std::optional<int> index) {
     if (files.empty())
         throw std::runtime_error("no supported video files in this torrent");
@@ -137,18 +165,29 @@ std::vector<Video> playlist(std::vector<Video> files, std::optional<int> index) 
         return {*it};
     }
     // Compare full paths so seasons stay grouped and episode 2 precedes episode 10.
-    std::ranges::sort(files, [](const Video& a, const Video& b) {
-        return strverscmp(a.path.c_str(), b.path.c_str()) < 0;
-    });
+    std::ranges::sort(files,
+                      [](const Video& a, const Video& b) { return natural_less(a.path, b.path); });
     return files;
 }
 
 CacheDir::CacheDir(const fs::path& root) {
     fs::create_directories(root);
+#ifdef _WIN32
+    // Create atomically and inherit the per-user LocalAppData directory ACL.
+    std::random_device random;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        path_ = fs::absolute(root) /
+                ("session-" + std::to_string(random()) + "-" + std::to_string(random()));
+        if (fs::create_directory(path_))
+            return;
+    }
+    throw std::runtime_error("cannot allocate a unique session directory");
+#else
     auto name = (fs::absolute(root) / "session-XXXXXX").string();
     if (!mkdtemp(name.data()))
         throw std::system_error(errno, std::generic_category(), "creating cache directory");
     path_ = name;
+#endif
 }
 
 CacheDir::~CacheDir() {

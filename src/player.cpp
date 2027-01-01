@@ -1,4 +1,5 @@
 #include "player.hpp"
+#include "paths.hpp"
 #include "stream.hpp"
 #include "torrent.hpp"
 
@@ -14,9 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
-#include <filesystem>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -29,19 +28,10 @@
 #include <vector>
 
 namespace tormpv {
-namespace fs = std::filesystem;
 namespace lt = libtorrent;
 using std::chrono::milliseconds;
 using std::chrono::seconds;
 using Clock = std::chrono::steady_clock;
-
-fs::path app_path(const char* variable, const char* fallback) {
-    if (const char* root = std::getenv(variable); root && fs::path(root).is_absolute())
-        return fs::path(root) / "tormpv";
-    if (const char* home = std::getenv("HOME"); home && fs::path(home).is_absolute())
-        return fs::path(home) / fallback / "tormpv";
-    throw std::runtime_error(std::string("set HOME or ") + variable);
-}
 
 void list_videos(const lt::torrent_info& info) {
     const auto files = playlist(videos(info));
@@ -67,9 +57,9 @@ Player create_player(const Options& options, bool torrent) {
     };
     // Keep all paths separate even for mpv commands invoked via key bindings.
     option("config", "no");
-    option("config-dir", app_path("XDG_CONFIG_HOME", ".config").c_str());
-    option("watch-later-dir", (app_path("XDG_STATE_HOME", ".local/state") / "watch_later").c_str());
-    option("gpu-shader-cache-dir", (app_path("XDG_CACHE_HOME", ".cache") / "shaders").c_str());
+    option("config-dir", utf8_path(app_path(Directory::Config)).c_str());
+    option("watch-later-dir", utf8_path(app_path(Directory::State) / "watch_later").c_str());
+    option("gpu-shader-cache-dir", utf8_path(app_path(Directory::Cache) / "shaders").c_str());
     option("load-scripts", "no");
     option("resume-playback", "no");
     option("ytdl", "no");
@@ -132,8 +122,8 @@ struct Bridge {
         tracks.reserve(files.size());
         for (auto& file : files) {
             // The slot disambiguates duplicate basenames. Only these exact URIs may be opened.
-            auto uri =
-                std::format("tormpv://{}/{}", file.index, fs::path(file.path).filename().string());
+            auto uri = std::format("tormpv://{}/{}", file.index,
+                                   utf8_path(native_path(file.path).filename()));
             tracks.push_back({std::move(uri), std::move(file)});
         }
         // Overlap the first requests with video output setup.

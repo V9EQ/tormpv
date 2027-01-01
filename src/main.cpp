@@ -1,4 +1,8 @@
+#include "paths.hpp"
 #include "player.hpp"
+#ifdef __APPLE__
+#include "macos.hpp"
+#endif
 #include "torrent.hpp"
 
 #include <libtorrent/session.hpp>
@@ -13,6 +17,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace {
 using namespace tormpv;
@@ -81,9 +86,9 @@ void run(const Options& options) {
     auto params = parse_source(options.source);
     if (options.list && params.ti)
         return list_videos(*params.ti);
-    const auto root = app_path("XDG_CACHE_HOME", ".cache");
+    const auto root = app_path(Directory::Cache);
     CacheDir cache(root);
-    params.save_path = cache.path();
+    params.save_path = utf8_path(cache.path());
     libtorrent::session session(session_settings(root));
     auto handle = session.add_torrent(std::move(params));
     play(options, &session, handle);
@@ -91,7 +96,7 @@ void run(const Options& options) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+static int cli(int argc, char** argv) {
     std::setlocale(LC_NUMERIC, "C");
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         usage();
@@ -104,10 +109,31 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, [](int sig) { tormpv::interrupted = sig; });
     std::signal(SIGTERM, [](int sig) { tormpv::interrupted = sig; });
     try {
-        run(parse_args(argc, argv));
+        const auto options = parse_args(argc, argv);
+#ifdef __APPLE__
+        if (!options.headless && !options.list)
+            run_with_cocoa([&] { run(options); });
+        else
+#endif
+            run(options);
         return tormpv::interrupted ? 128 + tormpv::interrupted : 0;
     } catch (const std::exception& error) {
         std::cerr << "tormpv: " << error.what() << '\n';
         return 1;
     }
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    // Bypass the ANSI code page: both magnet parameters and filenames may be Unicode.
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; ++i)
+        args.push_back(tormpv::utf8_path(argv[i]));
+    std::vector<char*> pointers;
+    for (auto& arg : args)
+        pointers.push_back(arg.data());
+    return cli(argc, pointers.data());
+}
+#else
+int main(int argc, char** argv) { return cli(argc, argv); }
+#endif
