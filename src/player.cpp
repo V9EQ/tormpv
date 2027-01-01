@@ -92,7 +92,6 @@ Player create_player(const Options& options, bool torrent) {
         option("force-window", "immediate");
     }
     if (torrent) {
-        // The trusted in-memory playlist needs references; its media entries do not.
         option("prefetch-playlist", "no");
         optional_option("osd-playlist-entry", "filename");
         option("autoload-files", "no");
@@ -269,15 +268,18 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
         const char* enable[] = {"enable-section", "tormpv", nullptr};
         check(mpv_command(mpv, bind), "bind stats");
         check(mpv_command(mpv, enable), "enable stats");
-        // loadlist lets mpv select the first unfinished episode before opening
-        // a stream. videos() removes line breaks from untrusted filenames.
+    }
+    if (bridge.tracks.size() > 1) {
+        // Only this in-memory playlist may reference other files. mpv scans it
+        // for watch_later entries before opening any stream. videos() strips CR/LF.
         std::string list = "memory://#EXTM3U\n";
         for (const auto& track : bridge.tracks)
             list += track.uri + '\n';
         const char* load[] = {"loadlist", list.c_str(), nullptr};
         check(mpv_command(mpv, load), "load torrent playlist");
     } else if (!options.source.empty()) {
-        const char* load[] = {"loadfile", options.source.c_str(), nullptr};
+        const auto& source = session ? bridge.tracks.front().uri : options.source;
+        const char* load[] = {"loadfile", source.c_str(), nullptr};
         check(mpv_command(mpv, load), "loadfile");
     }
     bool started = false;

@@ -268,6 +268,47 @@ TEST_F(Swarm, PlaysBothEpisodesInOneMagnetSession) {
     EXPECT_TRUE(handle.status().is_seeding);
 }
 
+#ifdef TORMPV_TEST_GUI
+TEST_F(Swarm, ResumesSecondEpisodeWithMpvWatchLater) {
+    const auto state = app_path(Directory::State);
+    const auto isolated = fs::path(FIXTURE_PATH).parent_path() / "test-state";
+    const auto relative = state.lexically_relative(isolated);
+    if (relative.empty() || *relative.begin() != "tormpv")
+        GTEST_SKIP() << "Run through CTest with isolated playback state";
+    const auto dir = state / "watch_later";
+    std::ifstream fixture(FIXTURE_PATH, std::ios::binary);
+    ASSERT_TRUE(fixture);
+    const std::string episode(std::istreambuf_iterator<char>{fixture}, {});
+    write_torrent(lt::create_torrent::v1_only, episode);
+    ASSERT_NO_FATAL_FAILURE(connect(true));
+    Options options{.source = source, .file = 2};
+    const auto last = lt::piece_index_t{handle.torrent_file()->num_pieces() - 1};
+    std::jthread stop([&] {
+        if (await([&] { return handle.have_piece(last); }))
+            std::this_thread::sleep_for(seconds{5});
+        interrupted = 1;
+    });
+    EXPECT_NO_THROW(play(options, &client, handle));
+    stop.join();
+    interrupted = 0;
+    ASSERT_TRUE(fs::exists(dir));
+    ASSERT_FALSE(fs::is_empty(dir));
+    std::ifstream saved(fs::directory_iterator(dir)->path());
+    std::string line;
+    ASSERT_TRUE(std::getline(saved, line));
+    ASSERT_TRUE(line.starts_with("start="));
+    EXPECT_GT(std::stod(line.substr(6)), 0);
+    EXPECT_FALSE(std::getline(saved, line));
+    saved.close();
+
+    // The first episode is intentionally not media. Opening it would fail.
+    options.file.reset();
+    ASSERT_NO_THROW(play(options, &client, handle));
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{0}));
+    EXPECT_TRUE(fs::is_empty(dir));
+}
+#endif
+
 TEST_F(Swarm, ReadsV2Torrent) {
     write_torrent(lt::create_torrent::v2_only);
     ASSERT_NO_FATAL_FAILURE(connect(false));

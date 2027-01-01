@@ -23,18 +23,30 @@
 | `t` | Toggle transfer rates, peer and seed counts, and buffered seconds |
 | `q` | Close the session |
 
+## Resuming playback
+
+Quit with `q`, then reopen the same video or torrent. mpv's `watch_later` mechanism saves the start time on quit and selects the first unfinished playlist entry on reopen. `--file INDEX` limits playback to one entry. A magnet and the corresponding `.torrent` share the same video identity after metadata is available.
+
+Only the position is requested from mpv, not a playback history. tormpv disables filename comments and keeps its watch-later files separate from the system player. `--no-resume` ignores existing positions and disables automatic saving on quit. `--headless` does neither automatic saving nor resuming. This does not restore downloaded pieces, recover a lost link or guarantee a checkpoint after a process crash.
+
+| Platform | Watch-later directory |
+| --- | --- |
+| Linux | `${XDG_STATE_HOME:-$HOME/.local/state}/tormpv/watch_later` |
+| Windows | `%LOCALAPPDATA%\tormpv\State\watch_later` |
+| macOS | `~/Library/Application Support/tormpv/state/watch_later` |
+
 ## Buffering
 
 Files start at zero priority. The active video's first piece gets an immediate deadline. The last piece gets a separate deadline because some containers store their index at the end. libmpv requests bytes through its [stream callback API](https://github.com/mpv-player/mpv/blob/master/include/mpv/stream_cb.h). Only verified pieces are served. Shared boundary pieces may contain bytes from adjacent files, which are trimmed before playback.
 
-A sliding window targets about eight seconds of data at the reported bitrate. The byte target is clamped to 4–64 MiB and rounded to 2–128 pieces. This is in addition to mpv's own read-ahead target of 20 seconds, with a 128 MiB forward buffer budget. Seeking moves the priority window without restarting the torrent session.
+A sliding window targets about eight seconds of data at the reported bitrate. The byte target is clamped to 4–64 MiB and rounded to 2–128 pieces. This is in addition to mpv's own read-ahead target of 60 seconds, with a 128 MiB forward buffer budget. Seeking moves the priority window without restarting the torrent session.
 
-Press `t` if playback stalls. A high peer count does not guarantee availability of the requested piece. If the buffer drains, pause to let it refill. Metadata and each requested piece have separate 90-second timeouts. For slow magnet discovery, try a local `.torrent` file.
+Press `t` if playback stalls. A high peer count does not guarantee availability of the requested piece. If the buffer drains, pause to let it refill. There is no fixed deadline for finding metadata or receiving a missing piece. libtorrent can use new peers as they appear. Press `q` to stop waiting, or use `Ctrl+C` in a terminal.
 
 ## Storage and privacy
 
 The read-ahead window is not a disk quota. Pieces stay in a private `${XDG_CACHE_HOME:-$HOME/.cache}/tormpv/session-*` directory until exit. Watching an entire video can require space for the whole file. Normal shutdown, including handled `SIGINT` and `SIGTERM`, closes the session and removes its directory. Crashes or `SIGKILL` may leave data behind. Remove only directories belonging to stopped sessions.
 
-The cache may retain `dht.dat` (bootstrap node addresses, not torrent history) and `shaders/` (video output cache). The player uses separate XDG paths for configuration and state.
+The cache may retain `dht.dat` (bootstrap node addresses, not torrent history) and `shaders/` (video output cache). On Windows the cache is under `%LOCALAPPDATA%\tormpv\Cache`; on macOS it is under `~/Library/Caches/tormpv`.
 
 BitTorrent is not anonymous. Peers can see your IP address and downloaded pieces may be uploaded during playback. Use trusted sources and media you are authorized to download and share.
