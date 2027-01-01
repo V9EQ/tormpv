@@ -4,6 +4,7 @@
 #include <libtorrent/alert.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/download_priority.hpp>
+#include <libtorrent/error_code.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
 
@@ -13,7 +14,6 @@
 #include <cstring>
 #include <span>
 #include <stdexcept>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -87,11 +87,11 @@ bool Stream::load_piece(int index) {
     // This also schedules a disk read if the verified piece is already in the cache.
     handle_.set_piece_deadline(lt::piece_index_t{index}, 0,
                                lt::torrent_handle::alert_when_available);
-    const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds{90};
+    // A quiet swarm is neither EOF nor an I/O failure. Keep the request active
+    // for late peers, but poll often enough for mpv to cancel promptly.
+    bool retried = false;
     std::vector<lt::alert*> alerts;
     while (!cancelled_) {
-        if (std::chrono::steady_clock::now() >= timeout)
-            throw std::runtime_error("timed out waiting for piece " + std::to_string(index));
         if (!session_.wait_for_alert(std::chrono::milliseconds{100}))
             continue;
         session_.pop_alerts(&alerts);
@@ -101,6 +101,14 @@ bool Stream::load_piece(int index) {
             auto* piece = lt::alert_cast<lt::read_piece_alert>(alert);
             if (!piece || int(piece->piece) != index)
                 continue;
+            // libtorrent 2.0.10 can dispatch a deadline read before marking
+            // the hash check complete. Requeue once on its network thread.
+            if (!retried && piece->error == lt::errors::invalid_piece_index) {
+                retried = true;
+                handle_.set_piece_deadline(piece->piece, 0,
+                                           lt::torrent_handle::alert_when_available);
+                continue;
+            }
             if (piece->error || !piece->buffer)
                 throw std::runtime_error("reading piece: " + piece->error.message());
             data_ = piece->buffer;

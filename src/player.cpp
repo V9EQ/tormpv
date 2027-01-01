@@ -55,6 +55,11 @@ Player create_player(const Options& options, bool torrent) {
     auto option = [&](const char* key, const char* value) {
         check(mpv_set_option_string(player.get(), key, value), key);
     };
+    auto optional_option = [&](const char* key, const char* value) {
+        const int result = mpv_set_option_string(player.get(), key, value);
+        if (result != MPV_ERROR_OPTION_NOT_FOUND)
+            check(result, key);
+    };
     // Keep all paths separate even for mpv commands invoked via key bindings.
     option("config", "no");
     option("config-dir", utf8_path(app_path(Directory::Config)).c_str());
@@ -72,11 +77,8 @@ Player create_player(const Options& options, bool torrent) {
         option("untimed", "yes");
     } else {
         // Backends are optional at libmpv build time. Set IDs only where available.
-        for (const char* key : {"wayland-app-id", "x11-name"}) {
-            const int result = mpv_set_option_string(player.get(), key, "tormpv");
-            if (result != MPV_ERROR_OPTION_NOT_FOUND)
-                check(result, key);
-        }
+        optional_option("wayland-app-id", "tormpv");
+        optional_option("x11-name", "tormpv");
         option("input-default-bindings", "yes");
         option("input-vo-keyboard", "yes");
         option("osc", "yes");
@@ -86,10 +88,10 @@ Player create_player(const Options& options, bool torrent) {
     if (torrent) {
         option("access-references", "no");
         option("prefetch-playlist", "no");
-        option("osd-playlist-entry", "filename");
+        optional_option("osd-playlist-entry", "filename");
         option("autoload-files", "no");
         option("cache", "yes");
-        option("cache-secs", "20");
+        option("cache-secs", "60");
         option("cache-pause-initial", "no");
         option("demuxer-max-bytes", "128MiB");
         option("demuxer-max-back-bytes", "32MiB");
@@ -207,7 +209,6 @@ std::string stats(const lt::torrent_status& status, double buffer) {
 }
 
 bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player) {
-    const auto deadline = Clock::now() + seconds{90};
     auto update = Clock::now();
     while (!interrupted) {
         const auto status = handle.status({});
@@ -215,8 +216,6 @@ bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player) {
             throw std::runtime_error(status.errc.message());
         if (status.has_metadata)
             return true;
-        if (Clock::now() > deadline)
-            throw std::runtime_error("timed out waiting for magnet metadata");
         if (Clock::now() >= update) {
             const auto message = std::format("Waiting for metadata · {} peers", status.num_peers);
             if (player)

@@ -9,6 +9,7 @@
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_flags.hpp>
 #include <libtorrent/torrent_info.hpp>
+#include <libtorrent/version.hpp>
 
 #include <algorithm>
 #include <cerrno>
@@ -112,7 +113,11 @@ std::vector<Video> videos(const lt::torrent_info& info) {
         ".mkv",  ".mp4", ".webm", ".avi", ".mov", ".m4v", ".mpg", ".mpeg", ".ts",
         ".m2ts", ".mts", ".flv",  ".wmv", ".ogv", ".vob", ".3gp", ".mxf",  ".asf"};
     std::vector<Video> result;
+#if LIBTORRENT_VERSION_NUM >= 20100
     const auto& files = info.layout();
+#else
+    const auto& files = info.files();
+#endif
     for (auto i : files.file_range()) {
         if (files.file_size(i) <= 0 || files.pad_file_at(i) ||
             (files.file_flags(i) & lt::file_storage::flag_symlink))

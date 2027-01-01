@@ -7,6 +7,7 @@
 #include <libtorrent/address.hpp>
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/download_priority.hpp>
+#include <libtorrent/file_storage.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session.hpp>
@@ -14,11 +15,13 @@
 #include <libtorrent/torrent_flags.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_status.hpp>
+#include <libtorrent/version.hpp>
 
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -137,22 +140,36 @@ class Swarm : public ::testing::Test {
         std::ofstream(root.path() / "show/a.txt") << "prefix";
         std::ofstream(root.path() / "show/b.MKV", std::ios::binary) << movie;
         std::ofstream(root.path() / "show/c.mp4", std::ios::binary) << next;
+#if LIBTORRENT_VERSION_NUM >= 20100
         lt::create_torrent torrent({{"show/a.txt", 6},
                                     {"show/b.MKV", std::int64_t(movie.size())},
-                                    {"show/c.mp4", std::int64_t(next.size())}},
+                                    { "show/c.mp4",
+                                      std::int64_t(next.size()) }},
                                    16384, mode);
+#else
+        lt::file_storage files;
+        files.add_file("show/a.txt", 6);
+        files.add_file("show/b.MKV", movie.size());
+        files.add_file("show/c.mp4", next.size());
+        lt::create_torrent torrent(files, 16384, mode);
+#endif
         lt::set_piece_hashes(torrent, utf8_path(root.path()));
         auto bytes = torrent.generate_buf();
         std::ofstream(native_path(source), std::ios::binary).write(bytes.data(), bytes.size());
     }
 
-    void connect(bool magnet) {
+    void start_seed() {
         auto params = lt::load_torrent_file(source);
         params.save_path = utf8_path(root.path());
         params.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
         auto seeder = seed.add_torrent(params);
         ASSERT_TRUE(await([&] { return seeder.status().is_seeding && seed.listen_port() != 0; }));
-        auto input = parse_source(magnet ? lt::make_magnet_uri(params) : source);
+    }
+
+    void connect(bool magnet) {
+        ASSERT_NO_FATAL_FAILURE(start_seed());
+        auto input =
+            parse_source(magnet ? lt::make_magnet_uri(lt::load_torrent_file(source)) : source);
         input.save_path = utf8_path(cache.path());
         handle = client.add_torrent(input);
         handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
@@ -257,6 +274,38 @@ TEST_F(Swarm, ReadsV2Torrent) {
     ASSERT_EQ(stream.read(buffer), 100);
     EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
 }
+
+class LateSeed : public Swarm, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(LateSeed, ResumesWithoutRestartingThePlayer) {
+    std::ifstream fixture(FIXTURE_PATH, std::ios::binary);
+    ASSERT_TRUE(fixture);
+    movie.assign(std::istreambuf_iterator<char>(fixture), {});
+    write_torrent(lt::create_torrent::v1_only);
+    ASSERT_NO_FATAL_FAILURE(start_seed());
+    const auto uri = GetParam() ? lt::make_magnet_uri(lt::load_torrent_file(source)) : source;
+    auto input = parse_source(uri);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    Options options{.source = uri, .file = 1, .headless = true};
+    auto playback = std::async(std::launch::async, [&] { play(options, &client, handle); });
+    // The long variant crosses the former metadata and piece timeouts.
+    const auto delay = std::getenv("TORMPV_TEST_LONG_STALL") ? seconds{92} : milliseconds{500};
+    EXPECT_EQ(playback.wait_for(delay), std::future_status::timeout);
+    EXPECT_EQ(handle.status().total_payload_download, 0);
+    EXPECT_EQ(handle.status().has_metadata, !GetParam());
+    handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
+    if (playback.wait_for(seconds{10}) != std::future_status::ready) {
+        interrupted = 1;
+        playback.wait();
+        interrupted = 0;
+        FAIL() << "Playback did not recover when the seed connected";
+    }
+    EXPECT_NO_THROW(playback.get());
+    EXPECT_GT(handle.status().total_payload_download, 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(Discovery, LateSeed, ::testing::Bool());
 
 TEST_F(Swarm, ShutsDownLibmpvDuringBuffering) {
     auto input = parse_source(source);
