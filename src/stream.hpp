@@ -7,6 +7,7 @@
 #include <libtorrent/torrent_handle.hpp>
 
 #include <atomic>
+#include <cstdint>
 #include <span>
 
 namespace tormpv {

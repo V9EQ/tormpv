@@ -1,16 +1,24 @@
 #include "stream.hpp"
+#include "torrent.hpp"
 
+#include <libtorrent/alert.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/download_priority.hpp>
+#include <libtorrent/session.hpp>
+#include <libtorrent/torrent_handle.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace tormpv {
 namespace lt = libtorrent;
-using namespace std::chrono_literals;
 
 Stream::Stream(lt::session& session, lt::torrent_handle handle, Video video)
     : session_(session), handle_(std::move(handle)), video_(std::move(video)),
@@ -69,12 +77,12 @@ bool Stream::load_piece(int index) {
     // This also schedules a disk read if the verified piece is already in the cache.
     handle_.set_piece_deadline(lt::piece_index_t{index}, 0,
                                lt::torrent_handle::alert_when_available);
-    const auto timeout = std::chrono::steady_clock::now() + 90s;
+    const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds{90};
     std::vector<lt::alert*> alerts;
     while (!cancelled_) {
         if (std::chrono::steady_clock::now() >= timeout)
             throw std::runtime_error("timed out waiting for piece " + std::to_string(index));
-        if (!session_.wait_for_alert(100ms))
+        if (!session_.wait_for_alert(std::chrono::milliseconds{100}))
             continue;
         session_.pop_alerts(&alerts);
         for (auto* alert : alerts) {

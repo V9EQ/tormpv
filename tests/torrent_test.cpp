@@ -1,22 +1,40 @@
 #include "player.hpp"
 #include "stream.hpp"
+#include "torrent.hpp"
 
 #include <gtest/gtest.h>
+#include <libtorrent/address.hpp>
 #include <libtorrent/create_torrent.hpp>
+#include <libtorrent/download_priority.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/session.hpp>
+#include <libtorrent/settings_pack.hpp>
+#include <libtorrent/torrent_flags.hpp>
+#include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_status.hpp>
 
+#include <array>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <future>
+#include <ios>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 namespace lt = libtorrent;
 namespace fs = std::filesystem;
 using namespace tormpv;
-using namespace std::chrono_literals;
+using std::chrono::milliseconds;
+using std::chrono::seconds;
 
 lt::settings_pack loopback() {
     auto settings = network_settings();
@@ -30,11 +48,11 @@ lt::settings_pack loopback() {
 }
 
 template <class Predicate> bool await(Predicate ready) {
-    const auto end = std::chrono::steady_clock::now() + 8s;
+    const auto end = std::chrono::steady_clock::now() + seconds{8};
     while (!ready()) {
         if (std::chrono::steady_clock::now() > end)
             return false;
-        std::this_thread::sleep_for(20ms);
+        std::this_thread::sleep_for(milliseconds{20});
     }
     return true;
 }
@@ -208,9 +226,9 @@ TEST_F(Swarm, ShutsDownLibmpvDuringBuffering) {
     handle = client.add_torrent(input);
     Options options{.source = source.string(), .file = {}, .headless = true};
     auto playback = std::async(std::launch::async, [&] { play(options, &client, handle); });
-    EXPECT_EQ(playback.wait_for(300ms), std::future_status::timeout);
+    EXPECT_EQ(playback.wait_for(milliseconds{300}), std::future_status::timeout);
     interrupted = 1;
-    EXPECT_EQ(playback.wait_for(2s), std::future_status::ready);
+    EXPECT_EQ(playback.wait_for(seconds{2}), std::future_status::ready);
     interrupted = 0;
     EXPECT_NO_THROW(playback.get());
 }
@@ -224,9 +242,9 @@ TEST_F(Swarm, CancelsBlockedReadWithoutPeers) {
         std::array<char, 10> buffer{};
         return stream.read(buffer);
     });
-    EXPECT_EQ(read.wait_for(100ms), std::future_status::timeout);
+    EXPECT_EQ(read.wait_for(milliseconds{100}), std::future_status::timeout);
     stream.cancel();
-    EXPECT_EQ(read.wait_for(1s), std::future_status::ready);
+    EXPECT_EQ(read.wait_for(seconds{1}), std::future_status::ready);
     EXPECT_EQ(read.get(), -1);
 }
 } // namespace

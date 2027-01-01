@@ -1,12 +1,18 @@
 #include "player.hpp"
 #include "torrent.hpp"
 
+#include <libtorrent/session.hpp>
+
 #include <charconv>
 #include <clocale>
 #include <csignal>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 namespace {
 using namespace tormpv;

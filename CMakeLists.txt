@@ -1,7 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(tormpv VERSION 0.1.0 LANGUAGES CXX)
 
+# Keep the language mode explicit in compile_commands.json, even when the
+# build compiler defaults to C++20 but editor tooling defaults to C++17.
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(PkgConfig REQUIRED)
 find_path(BOOST_INCLUDE_DIR boost/config.hpp HINTS "${PROJECT_SOURCE_DIR}/build-deps/usr/include" REQUIRED)
 pkg_check_modules(Libtorrent REQUIRED IMPORTED_TARGET libtorrent-rasterbar>=2.1)

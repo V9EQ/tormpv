@@ -1,25 +1,35 @@
 #include "player.hpp"
 #include "stream.hpp"
+#include "torrent.hpp"
 
+#include <libtorrent/session.hpp>
+#include <libtorrent/torrent_handle.hpp>
+#include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
 #include <mpv/client.h>
 #include <mpv/stream_cb.h>
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 
 namespace tormpv {
 namespace fs = std::filesystem;
 namespace lt = libtorrent;
-using namespace std::chrono_literals;
+using std::chrono::milliseconds;
+using std::chrono::seconds;
 using Clock = std::chrono::steady_clock;
 
 fs::path app_path(const char* variable, const char* fallback) {
@@ -94,7 +104,7 @@ Player create_player(bool headless, bool torrent) {
 // propagate a C++ exception through its C ABI. The player is destroyed before this bridge.
 struct Bridge {
     std::optional<Stream> stream;
-    std::atomic_flag active{};
+    std::atomic_flag active;
     std::atomic<bool> failed = false;
 
     static int open(void* data, char* uri, mpv_stream_cb_info* info) noexcept {
@@ -145,8 +155,8 @@ std::string stats(const lt::torrent_status& status, double buffer) {
                        buffer);
 }
 
-bool wait_metadata(lt::torrent_handle handle, mpv_handle* player) {
-    const auto deadline = Clock::now() + 90s;
+bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player) {
+    const auto deadline = Clock::now() + seconds{90};
     auto update = Clock::now();
     while (!interrupted) {
         const auto status = handle.status({});
@@ -162,10 +172,10 @@ bool wait_metadata(lt::torrent_handle handle, mpv_handle* player) {
                 show(player, message);
             else
                 std::cerr << message << '\n';
-            update = Clock::now() + 1s;
+            update = Clock::now() + seconds{1};
         }
         if (!player)
-            std::this_thread::sleep_for(100ms);
+            std::this_thread::sleep_for(milliseconds{100});
         else if (mpv_wait_event(player, 0.1)->event_id == MPV_EVENT_SHUTDOWN)
             return false;
     }
@@ -173,7 +183,7 @@ bool wait_metadata(lt::torrent_handle handle, mpv_handle* player) {
 }
 } // namespace
 
-void play(const Options& options, lt::session* session, lt::torrent_handle handle) {
+void play(const Options& options, lt::session* session, const lt::torrent_handle& handle) {
     const auto start = Clock::now();
     Bridge bridge;
     Player player(nullptr, mpv_terminate_destroy);
@@ -266,7 +276,7 @@ void play(const Options& options, lt::session* session, lt::torrent_handle handl
                 else
                     std::cerr << line << '\n';
             }
-            update = Clock::now() + 1s;
+            update = Clock::now() + seconds{1};
         }
     }
 }

@@ -2,6 +2,7 @@
 
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
+#include <libtorrent/torrent_info.hpp>
 
 #include <atomic>
 #include <filesystem>
@@ -23,6 +24,6 @@ inline std::atomic<int> interrupted = 0;
 std::filesystem::path app_path(const char* variable, const char* fallback);
 void list_videos(const libtorrent::torrent_info& info);
 void play(const Options& options, libtorrent::session* session = nullptr,
-          libtorrent::torrent_handle handle = {});
+          const libtorrent::torrent_handle& handle = {});
 
 } // namespace tormpv
