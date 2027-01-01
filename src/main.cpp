@@ -18,8 +18,9 @@ namespace {
 using namespace tormpv;
 
 void usage() {
-    std::cout << R"(Usage: tormpv [OPTIONS] SOURCE
+    std::cout << R"(Usage: tormpv [OPTIONS] [SOURCE]
 
+With no source, open an idle player window.
 Play a local .torrent, a quoted magnet link, a video file or a direct media URL.
 Torrent videos play in natural path order. Use --file to play just one.
 
@@ -57,13 +58,15 @@ Options parse_args(int argc, char** argv) {
             options.file = index;
         } else if (!positional && arg.starts_with('-')) {
             throw std::invalid_argument("unknown option: " + std::string(arg));
+        } else if (arg.empty()) {
+            throw std::invalid_argument("source must not be empty");
         } else if (options.source.empty()) {
             options.source = arg;
         } else {
             throw std::invalid_argument("expected exactly one source");
         }
     }
-    if (options.source.empty())
+    if (options.source.empty() && (options.list || options.file || options.headless))
         throw std::invalid_argument("missing source; see --help");
     if ((options.list || options.file) && !is_torrent(options.source))
         throw std::invalid_argument("--list and --file require a torrent or magnet link");
@@ -90,7 +93,7 @@ void run(const Options& options) {
 
 int main(int argc, char** argv) {
     std::setlocale(LC_NUMERIC, "C");
-    if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) {
+    if (argc == 2 && std::string_view(argv[1]) == "--help") {
         usage();
         return 0;
     }

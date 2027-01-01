@@ -4,9 +4,9 @@ Follow the [setup instructions](../README.md#setup) to build and install tormpv.
 
 ## Browser and file manager
 
-A per-user installation puts `tormpv` and its `tormpv-open` launcher in `~/.local/bin`, `tormpv.desktop` in `~/.local/share/applications`, and the [SVG icon](../icons/tormpv.svg) in the `hicolor` theme. Check that your **desktop session** includes `~/.local/bin` on its `PATH`.
+A per-user installation puts `tormpv` in `~/.local/bin`, `tormpv.desktop` in `~/.local/share/applications`, and the [SVG icon](../icons/tormpv.svg) in the `hicolor` theme. Check that your **desktop session** includes `~/.local/bin` on its `PATH`.
 
-Launching from the app menu opens a file picker using KDialog or, if unavailable, Zenity. Opening a magnet link or a downloaded torrent bypasses the picker and does not require either utility.
+The app menu launches `tormpv` directly. Without a source it opens an idle libmpv window, with no file picker or BitTorrent session. Press `q` to close it.
 
 Check the registered handlers for each source type:
 
@@ -51,7 +51,7 @@ To restore a previous default, repeat its command with the desktop ID you record
 Restore any previous defaults first. For a per-user installation under `~/.local`:
 
 ```sh
-rm -f "$HOME/.local/bin/tormpv" "$HOME/.local/bin/tormpv-open" \
+rm -f "$HOME/.local/bin/tormpv" \
   "$HOME/.local/share/applications/tormpv.desktop" \
   "$HOME/.local/share/icons/hicolor/scalable/apps/tormpv.svg"
 for size in 32 48 128 256; do

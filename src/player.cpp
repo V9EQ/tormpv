@@ -58,7 +58,7 @@ void check(int result, const char* action) {
 
 using Player = std::unique_ptr<mpv_handle, decltype(&mpv_terminate_destroy)>;
 
-Player create_player(bool headless, bool torrent) {
+Player create_player(const Options& options, bool torrent) {
     Player player(mpv_create(), mpv_terminate_destroy);
     if (!player)
         throw std::runtime_error("cannot create libmpv instance");
@@ -73,10 +73,10 @@ Player create_player(bool headless, bool torrent) {
     option("load-scripts", "no");
     option("resume-playback", "no");
     option("ytdl", "no");
-    option("idle", "once");
-    option("title", torrent ? "${filename} — tormpv" : "${media-title} — tormpv");
+    option("idle", options.source.empty() ? "yes" : "once");
+    option("title", torrent ? "${filename} — tormpv" : "${?media-title:${media-title} — }tormpv");
     option("audio-client-name", "tormpv");
-    if (headless) {
+    if (options.headless) {
         option("vo", "null");
         option("ao", "null");
         option("untimed", "yes");
@@ -251,7 +251,7 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
     if (session) {
         // Magnet metadata can take time. Give the user a cancellable window while waiting.
         if (!options.list && !handle.status({}).has_metadata)
-            player = create_player(options.headless, true);
+            player = create_player(options, true);
         if (!wait_metadata(handle, player.get()))
             return;
         const auto info = handle.torrent_file();
@@ -260,7 +260,7 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
         bridge.prepare(playlist(videos(*info), options.file));
     }
     if (!player)
-        player = create_player(options.headless, session != nullptr);
+        player = create_player(options, session != nullptr);
     auto* mpv = player.get();
     if (session) {
         check(mpv_stream_cb_add_ro(mpv, "tormpv", &bridge, Bridge::open), "stream registration");
@@ -275,7 +275,7 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
         check(mpv_command(mpv, enable), "enable stats");
         const char* begin[] = {"playlist-play-index", "0", nullptr};
         check(mpv_command(mpv, begin), "start playlist");
-    } else {
+    } else if (!options.source.empty()) {
         const char* load[] = {"loadfile", options.source.c_str(), nullptr};
         check(mpv_command(mpv, load), "loadfile");
     }
