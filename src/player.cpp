@@ -1,5 +1,6 @@
 #include "player.hpp"
 #include "paths.hpp"
+#include "resume.hpp"
 #include "stream.hpp"
 #include "torrent.hpp"
 
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -120,16 +122,21 @@ struct Bridge {
     std::atomic<bool> failed = false;
     std::atomic<std::int64_t> bitrate = 0;
 
-    void prepare(std::vector<Video> files) {
+    std::atomic<int> current_index = 0;
+    std::size_t initial = 0;
+
+    void prepare(std::vector<Video> files, std::optional<Position> saved) {
         tracks.reserve(files.size());
         for (auto& file : files) {
             // The slot disambiguates duplicate basenames. Only these exact URIs may be opened.
             auto uri = std::format("tormpv://{}/{}", file.index,
                                    utf8_path(native_path(file.path).filename()));
+            if (saved && saved->index == file.index)
+                initial = tracks.size();
             tracks.push_back({std::move(uri), std::move(file)});
         }
         // Overlap the first requests with video output setup.
-        stream.emplace(*session, handle, tracks.front().video);
+        stream.emplace(*session, handle, tracks[initial].video);
     }
 
     void close() noexcept {
@@ -150,12 +157,13 @@ struct Bridge {
         if (track == bridge.tracks.end() || bridge.active.test_and_set())
             return MPV_ERROR_LOADING_FAILED;
         try {
-            if (bridge.stream && track != bridge.tracks.begin()) {
+            if (bridge.stream && track != bridge.tracks.begin() + bridge.initial) {
                 bridge.stream->release_window();
                 bridge.stream.reset();
             }
             if (!bridge.stream)
                 bridge.stream.emplace(*bridge.session, bridge.handle, track->video);
+            bridge.current_index = track->video.index;
             std::fprintf(stderr, "Streaming: %s\n", track->video.path.c_str());
         } catch (const std::exception& error) {
             std::fprintf(stderr, "tormpv: %s\n", error.what());
@@ -235,6 +243,9 @@ bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player) {
 
 void play(const Options& options, lt::session* session, const lt::torrent_handle& handle) {
     auto start = Clock::now();
+    std::optional<Resume> resume;
+    std::optional<Position> saved;
+    const bool remember = options.resume && !options.headless && !options.source.empty();
     Bridge bridge(session, handle);
     Player player(nullptr, mpv_terminate_destroy);
     if (session) {
@@ -246,11 +257,27 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
         const auto info = handle.torrent_file();
         if (options.list)
             return list_videos(*info);
-        bridge.prepare(playlist(videos(*info), options.file));
+        if (remember) {
+            const auto hashes = info->info_hashes();
+            const auto id = hashes.has_v2() ? hashes.v2.to_string() : hashes.v1.to_string();
+            resume.emplace(app_path(Directory::State) / "resume", "torrent:" + id);
+            saved = resume->position();
+        }
+        bridge.prepare(playlist(videos(*info), options.file), saved);
+        if (saved && saved->index != bridge.tracks[bridge.initial].video.index)
+            saved.reset();
+    } else if (remember && options.source.find("://") == std::string::npos) {
+        const auto path = std::filesystem::absolute(native_path(options.source)).lexically_normal();
+        resume.emplace(app_path(Directory::State) / "resume", "file:" + utf8_path(path));
+        saved = resume->position();
     }
     if (!player)
         player = create_player(options, session != nullptr);
     auto* mpv = player.get();
+    if (resume)
+        check(mpv_observe_property(mpv, 1, "time-pos", MPV_FORMAT_DOUBLE), "observe position");
+    if (saved)
+        check(mpv_hook_add(mpv, 0, "on_load", 0), "resume hook");
     if (session) {
         check(mpv_stream_cb_add_ro(mpv, "tormpv", &bridge, Bridge::open), "stream registration");
         for (const auto& track : bridge.tracks) {
@@ -262,13 +289,15 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
         const char* enable[] = {"enable-section", "tormpv", nullptr};
         check(mpv_command(mpv, bind), "bind stats");
         check(mpv_command(mpv, enable), "enable stats");
-        const char* begin[] = {"playlist-play-index", "0", nullptr};
+        const auto slot = std::to_string(bridge.initial);
+        const char* begin[] = {"playlist-play-index", slot.c_str(), nullptr};
         check(mpv_command(mpv, begin), "start playlist");
     } else if (!options.source.empty()) {
         const char* load[] = {"loadfile", options.source.c_str(), nullptr};
         check(mpv_command(mpv, load), "loadfile");
     }
     bool started = false;
+    int active_index = 0;
     bool show_stats = false;
     auto update = Clock::now();
     while (!interrupted) {
@@ -278,6 +307,26 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
         switch (event->event_id) {
         case MPV_EVENT_SHUTDOWN:
             return;
+        case MPV_EVENT_HOOK: {
+            const auto id = static_cast<mpv_event_hook*>(event->data)->id;
+            // A file-local start is applied before decoding, never to later episodes.
+            if (saved) {
+                const auto start_at = std::format("{:.3f}", saved->seconds);
+                if (mpv_set_property_string(mpv, "file-local-options/start", start_at.c_str()) < 0)
+                    std::cerr << "Cannot restore playback position\n";
+                else
+                    std::cerr << "Resuming at " << start_at << "s\n";
+                saved.reset();
+            }
+            check(mpv_hook_continue(mpv, id), "continue load");
+            break;
+        }
+        case MPV_EVENT_PROPERTY_CHANGE: {
+            const auto& prop = *static_cast<mpv_event_property*>(event->data);
+            if (resume && started && prop.format == MPV_FORMAT_DOUBLE && prop.data)
+                resume->update({active_index, *static_cast<double*>(prop.data)});
+            break;
+        }
         case MPV_EVENT_LOG_MESSAGE:
             std::cerr << static_cast<mpv_event_log_message*>(event->data)->text;
             break;
@@ -287,6 +336,12 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
                 check(end.error, "playback");
             if (!started && end.reason == MPV_END_FILE_REASON_EOF)
                 throw std::runtime_error("end of file before playback started");
+            if (resume && started) {
+                if (end.reason == MPV_END_FILE_REASON_EOF)
+                    resume->finish(active_index);
+                else
+                    resume->flush();
+            }
             // mpv advances the playlist itself. idle=once shuts down after its last entry.
             started = false;
             start = Clock::now();
@@ -298,6 +353,7 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
                 std::cerr << std::format(
                     "Playback started in {:.2f}s\n",
                     std::chrono::duration<double>(Clock::now() - start).count());
+                active_index = bridge.current_index;
                 started = true;
                 if (session && !options.headless)
                     show(mpv, "");

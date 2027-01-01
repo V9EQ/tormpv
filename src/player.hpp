@@ -15,6 +15,7 @@ struct Options {
     std::optional<int> file;
     bool list = false;
     bool headless = false;
+    bool resume = true;
 };
 
 // Written from signal handlers; never lock or call libmpv from a handler.

@@ -33,7 +33,8 @@ Torrent videos play in natural path order. Use --file to play just one.
 
   --list       List videos and torrent file indexes without playing
   --file N     Play the video at index N from --list
-  --headless   Decode without display or sound (for diagnostics)
+  --no-resume  Ignore and leave saved playback positions unchanged
+  --headless   Decode without display, sound or playback checkpoints
   --help       Show this help
   --version    Print version
   --           End option parsing
@@ -52,6 +53,8 @@ Options parse_args(int argc, char** argv) {
             positional = true;
         } else if (!positional && arg == "--list") {
             options.list = true;
+        } else if (!positional && arg == "--no-resume") {
+            options.resume = false;
         } else if (!positional && arg == "--headless") {
             options.headless = true;
         } else if (!positional && arg == "--file") {

@@ -1,5 +1,6 @@
 #include "paths.hpp"
 #include "player.hpp"
+#include "resume.hpp"
 #include "stream.hpp"
 #include "torrent.hpp"
 
@@ -75,6 +76,38 @@ TEST(Cache, SeparatePrivateDirectories) {
     }
     EXPECT_FALSE(fs::exists(other));
     EXPECT_TRUE(fs::exists(first.path()));
+}
+
+TEST(Resume, SavesOnlyTheLatestFileAndTimeAndClearsItAtEof) {
+    CacheDir root(fs::temp_directory_path());
+    const std::string key = "local test identity";
+    {
+        Resume state(root.path(), key);
+        EXPECT_FALSE(state.position());
+        state.update({4, 12.25});
+        ASSERT_TRUE(Resume(root.path(), key).position());
+        state.update({7, 421.125});
+    }
+    Resume restored(root.path(), key);
+    ASSERT_TRUE(restored.position());
+    EXPECT_EQ(restored.position()->index, 7);
+    EXPECT_DOUBLE_EQ(restored.position()->seconds, 421.125);
+    EXPECT_FALSE(Resume(root.path(), "other").position());
+    const auto file = fs::directory_iterator(root.path())->path();
+    EXPECT_EQ(file.filename().string().size(), 64U);
+    std::ifstream input(file);
+    std::string line;
+    std::getline(input, line);
+    EXPECT_EQ(line, "7 421.125");
+    input.close();
+    restored.finish(4);
+    EXPECT_TRUE(fs::exists(file));
+    restored.finish(7);
+    EXPECT_TRUE(fs::is_empty(root.path()));
+    std::ofstream(file) << "7 -1";
+    EXPECT_FALSE(Resume(root.path(), key).position());
+    std::ofstream(file) << "7 12.5 invalid";
+    EXPECT_FALSE(Resume(root.path(), key).position());
 }
 
 TEST(Paths, HandlesNonAsciiFilenamesAndAbsoluteAppPaths) {
@@ -157,6 +190,8 @@ class Swarm : public ::testing::Test {
         auto bytes = torrent.generate_buf();
         std::ofstream(native_path(source), std::ios::binary).write(bytes.data(), bytes.size());
     }
+
+    void check_late_seed(bool magnet);
 
     void start_seed() {
         auto params = lt::load_torrent_file(source);
@@ -275,15 +310,13 @@ TEST_F(Swarm, ReadsV2Torrent) {
     EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
 }
 
-class LateSeed : public Swarm, public ::testing::WithParamInterface<bool> {};
-
-TEST_P(LateSeed, ResumesWithoutRestartingThePlayer) {
+void Swarm::check_late_seed(bool magnet) {
     std::ifstream fixture(FIXTURE_PATH, std::ios::binary);
     ASSERT_TRUE(fixture);
     movie.assign(std::istreambuf_iterator<char>(fixture), {});
     write_torrent(lt::create_torrent::v1_only);
     ASSERT_NO_FATAL_FAILURE(start_seed());
-    const auto uri = GetParam() ? lt::make_magnet_uri(lt::load_torrent_file(source)) : source;
+    const auto uri = magnet ? lt::make_magnet_uri(lt::load_torrent_file(source)) : source;
     auto input = parse_source(uri);
     input.save_path = utf8_path(cache.path());
     handle = client.add_torrent(input);
@@ -293,7 +326,7 @@ TEST_P(LateSeed, ResumesWithoutRestartingThePlayer) {
     const auto delay = std::getenv("TORMPV_TEST_LONG_STALL") ? seconds{92} : milliseconds{500};
     EXPECT_EQ(playback.wait_for(delay), std::future_status::timeout);
     EXPECT_EQ(handle.status().total_payload_download, 0);
-    EXPECT_EQ(handle.status().has_metadata, !GetParam());
+    EXPECT_EQ(handle.status().has_metadata, !magnet);
     handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
     if (playback.wait_for(seconds{10}) != std::future_status::ready) {
         interrupted = 1;
@@ -305,7 +338,8 @@ TEST_P(LateSeed, ResumesWithoutRestartingThePlayer) {
     EXPECT_GT(handle.status().total_payload_download, 0);
 }
 
-INSTANTIATE_TEST_SUITE_P(Discovery, LateSeed, ::testing::Bool());
+TEST_F(Swarm, ContinuesAfterLateMetadata) { check_late_seed(true); }
+TEST_F(Swarm, ContinuesAfterLatePiece) { check_late_seed(false); }
 
 TEST_F(Swarm, ShutsDownLibmpvDuringBuffering) {
     auto input = parse_source(source);

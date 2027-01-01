@@ -34,7 +34,7 @@ jobs:
       - name: Build, test and package
         shell: bash
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTORMPV_TEST_GUI=${{ runner.os == 'macOS' && 'ON' || 'OFF' }}
           cmake --build build --parallel 2
           ctest --test-dir build --parallel 2 --output-on-failure
           cpack --config build/CPackConfig.cmake -B dist
@@ -72,10 +72,16 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTORMPV_TEST_GUI=ON
           cmake --build build --parallel 2
-          ctest --test-dir build --parallel 2 --output-on-failure
           cpack --config build/CPackConfig.cmake -B dist
+          ctest --test-dir build --parallel 2 --output-on-failure
+      - name: Diagnose Windows test failures
+        if: failure() && hashFiles('build/tormpv_tests.exe') != ''
+        shell: msys2 {0}
+        run: |
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-gdb
+          gdb --batch -ex run -ex 'thread apply all bt' --args build/tormpv_tests.exe --gtest_filter=Swarm.ContinuesAfterLatePiece
       - name: Decode using only packaged DLLs and Windows
         shell: pwsh
         run: |
