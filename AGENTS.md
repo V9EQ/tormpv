@@ -1,10 +1,10 @@
 # Working on tormpv
 
-Scope: the entire repository. See [README.md](README.md) for user-facing behavior and dependencies. Use English only for all documentation, identifiers, code comments, CLI messages, and commits.
+Scope: the entire repository. See [README.md](README.md) for user-facing behavior and dependencies. Use English only for all documentation, identifiers, code comments, CLI messages, and commits. Keep the README focused on the quick start. Put detailed guides in `docs/`.
 
 ## Boundaries
 
-- tormpv is a standalone Linux application. Do not patch or replace mpv, install scripts in its directories, import user settings or change desktop associations.
+- tormpv is a standalone Linux application. Do not patch or replace mpv, install scripts in its directories, import user settings, or change default applications. The desktop entry offers a magnet and torrent file handler; selecting a default is a separate user action.
 - Do not install packages globally, run a privileged install, publish changes or interact with public torrents as part of routine development. Use the loopback fixtures below.
 - Never commit downloaded media, real magnet links, tracker credentials, session state, IDE files, local headers or build outputs. Keep temporary work in an ignored `build-*` directory.
 
@@ -34,6 +34,7 @@ For a display smoke test run `./build-dev/tormpv build-dev/fixture.mp4` on a tes
 
 ## Code map and invariants
 
+- `packaging/tormpv.desktop`: pass a single magnet URI or local torrent file as one argument after `--`. Never invoke a shell for URI expansion. `tests/desktop_handler.sh` exercises GIO with a stub executable, not a real swarm.
 - `src/main.cpp`: parse CLI arguments and own the cache and session. `--list` on a local `.torrent` must not open a network session. Ordinary media must bypass libtorrent.
 - `src/torrent.*`: source parsing, file selection, storage and DHT endpoints. Treat metadata as untrusted. Never construct disk reads from torrent paths. Store only bootstrap endpoints across sessions, not torrent history or session settings.
 - `src/stream.*`: map file-relative reads into torrent pieces. Keep file and byte offsets 64-bit. Never read outside the video, even when a boundary piece includes adjacent files. Only return verified buffers; a missing piece is not EOF. Keep the active window bounded and remove stale priorities after seeks.

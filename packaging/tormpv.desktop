@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=tormpv
+Comment=Stream videos from torrent files and magnet links
+Icon=video-x-generic
+Exec=tormpv -- %u
+TryExec=tormpv
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+Categories=AudioVideo;Video;Player;

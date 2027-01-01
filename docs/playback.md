@@ -1,0 +1,36 @@
+# Playback and caching
+
+## Sources
+
+- Use a local `.torrent` file or quote the complete `magnet:` URI so the shell does not interpret `&`. Download remote `.torrent` metadata before opening it.
+- `--list` prints video indexes, sizes, and paths. It works offline for local metadata. Magnets need peers to provide metadata but do not request video payloads in this mode.
+- `--file INDEX` plays a single video. Use the index from the first column of `--list`, not the row number. Torrent indexes start at zero and may have gaps.
+- Local media and direct media URLs bypass BitTorrent. There is no yt-dlp integration.
+- `--headless` decodes without a display or sound. Unlike `--list`, this can download the entire selected video.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `Space` | Pause or resume |
+| `Left` / `Right` | Seek backward / forward |
+| `f` | Toggle fullscreen |
+| `j` / `#` | Cycle subtitles / audio tracks |
+| `t` | Toggle transfer rates, peer and seed counts, and buffered seconds |
+| `q` | Close the session |
+
+## Buffering
+
+Files start at zero priority. The active video's first piece gets an immediate deadline. The last piece gets a separate deadline because some containers store their index at the end. libmpv requests bytes through its [stream callback API](https://github.com/mpv-player/mpv/blob/master/include/mpv/stream_cb.h). Only verified pieces are served. Shared boundary pieces may contain bytes from adjacent files, which are trimmed before playback.
+
+A sliding window targets about eight seconds of data at the reported bitrate. The byte target is clamped to 4–64 MiB and rounded to 2–128 pieces. This is in addition to mpv's own read-ahead target of 20 seconds, with a 128 MiB forward buffer budget. Seeking moves the priority window without restarting the torrent session.
+
+Press `t` if playback stalls. A high peer count does not guarantee availability of the requested piece. If the buffer drains, pause to let it refill. Metadata and each requested piece have separate 90-second timeouts. For slow magnet discovery, try a local `.torrent` file.
+
+## Storage and privacy
+
+The read-ahead window is not a disk quota. Pieces stay in a private `${XDG_CACHE_HOME:-$HOME/.cache}/tormpv/session-*` directory until exit. Watching an entire video can require space for the whole file. Normal shutdown, including handled `SIGINT` and `SIGTERM`, closes the session and removes its directory. Crashes or `SIGKILL` may leave data behind. Remove only directories belonging to stopped sessions.
+
+The cache may retain `dht.dat` (bootstrap node addresses, not torrent history) and `shaders/` (video output cache). The player uses separate XDG paths for configuration and state.
+
+BitTorrent is not anonymous. Peers can see your IP address and downloaded pieces may be uploaded during playback. Use trusted sources and media you are authorized to download and share.
