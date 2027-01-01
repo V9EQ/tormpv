@@ -36,7 +36,7 @@ For a display smoke test run `./build-dev/tormpv build-dev/fixture.mp4` on a tes
 
 ## Code map and invariants
 
-- `packaging/tormpv.desktop`: pass a single magnet URI or local torrent file as one argument after `--`. Never invoke a shell for URI expansion. `tests/desktop_handler.sh` exercises GIO with a stub executable, not a real swarm.
+- `packaging/tormpv.desktop` and `packaging/tormpv-open`: open the file picker only when no source is supplied. Pass a single magnet URI or local torrent file as one argument after `--` without evaluating it as shell code. `tests/desktop_handler.sh` exercises GIO with a stub executable, not a real swarm.
 - `src/main.cpp`: parse CLI arguments and own the cache and session. `--list` on a local `.torrent` must not open a network session. Ordinary media must bypass libtorrent.
 - `src/torrent.*`: source parsing, natural playlist order, file selection, storage and DHT endpoints. Keep original torrent indexes for `--file`. Treat metadata as untrusted. Never construct disk reads from torrent paths. Store only bootstrap endpoints across sessions, not torrent history or session settings.
 - `src/stream.*`: map file-relative reads into torrent pieces. Keep file and byte offsets 64-bit. Never read outside the video, even when a boundary piece includes adjacent files. Only return verified buffers; a missing piece is not EOF. Keep the active window bounded and remove stale priorities after seeks.

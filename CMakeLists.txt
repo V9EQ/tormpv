@@ -25,8 +25,26 @@ target_link_libraries(tormpv PRIVATE tormpv_core)
 target_compile_options(tormpv PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(tormpv PRIVATE TORMPV_VERSION="${PROJECT_VERSION}")
 install(TARGETS tormpv RUNTIME DESTINATION bin)
+install(PROGRAMS packaging/tormpv-open DESTINATION bin)
 install(FILES packaging/tormpv.desktop DESTINATION share/applications)
 install(FILES icons/tormpv.svg DESTINATION share/icons/hicolor/scalable/apps)
+
+# Some desktop icon loaders cannot render scalable icons. Generate raster
+# fallbacks from the same artwork without committing generated assets.
+find_program(RSVG_CONVERT rsvg-convert)
+if(RSVG_CONVERT)
+    foreach(size IN ITEMS 32 48 128 256)
+        set(icon_dir "${CMAKE_CURRENT_BINARY_DIR}/icons/${size}x${size}")
+        add_custom_command(OUTPUT "${icon_dir}/tormpv.png"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${icon_dir}"
+            COMMAND "${RSVG_CONVERT}" -w ${size} -h ${size} -o "${icon_dir}/tormpv.png"
+                    "${PROJECT_SOURCE_DIR}/icons/tormpv.svg"
+            DEPENDS icons/tormpv.svg VERBATIM)
+        list(APPEND raster_icons "${icon_dir}/tormpv.png")
+        install(FILES "${icon_dir}/tormpv.png" DESTINATION share/icons/hicolor/${size}x${size}/apps)
+    endforeach()
+    add_custom_target(desktop_icons ALL DEPENDS ${raster_icons})
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

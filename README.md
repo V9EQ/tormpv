@@ -43,7 +43,7 @@ cmake --install build-release --prefix "$HOME/.local"
 update-desktop-database "$HOME/.local/share/applications"
 ```
 
-Make sure `~/.local/bin` is on your desktop session's `PATH`. Choose **tormpv** in your browser's magnet-link prompt or use **Open With** on a downloaded `.torrent` file. You can [set the two defaults independently](docs/desktop.md#optional-change-the-default).
+Make sure `~/.local/bin` is on your desktop session's `PATH`. Launch **tormpv** from the app menu to pick a file (requires KDialog or Zenity), or open magnet links and `.torrent` files directly. You can [set the two defaults independently](docs/desktop.md#optional-change-the-default).
 
 ## Usage
 

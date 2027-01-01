@@ -1,0 +1,19 @@
+#!/bin/sh
+# Desktop launchers omit %u when started from the application menu.
+set -eu
+
+if [ "$#" -eq 0 ]; then
+    if command -v kdialog >/dev/null 2>&1; then
+        file=$(kdialog --icon tormpv --title 'Open a torrent or video' --getopenfilename "$HOME") || exit 0
+    elif command -v zenity >/dev/null 2>&1; then
+        file=$(zenity --file-selection --title='Open a torrent or video') || exit 0
+    else
+        printf '%s\n' 'tormpv: install kdialog or zenity to use the file picker' >&2
+        exit 1
+    fi
+    [ -n "$file" ] || exit 0
+    set -- "$file"
+fi
+
+# Forward existing arguments verbatim. Never interpret a magnet URI as shell code.
+exec tormpv -- "$@"
