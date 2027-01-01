@@ -177,22 +177,28 @@ void play(const Options& options, lt::session* session, lt::torrent_handle handl
     const auto start = Clock::now();
     Bridge bridge;
     Player player(nullptr, mpv_terminate_destroy);
-    if (!options.list)
-        player = create_player(options.headless, session != nullptr);
-    auto* mpv = player.get();
+    std::string title;
     if (session) {
-        if (!wait_metadata(handle, mpv))
+        // Magnet metadata can take time. Give the user a cancellable window while waiting.
+        if (!options.list && !handle.status({}).has_metadata)
+            player = create_player(options.headless, true);
+        if (!wait_metadata(handle, player.get()))
             return;
         const auto info = handle.torrent_file();
         if (options.list)
             return list_videos(*info);
         const auto video = select_video(videos(*info), options.file);
         std::cerr << "Streaming: " << video.path << '\n';
+        title = fs::path(video.path).filename();
+        // On local torrents the first data requests now overlap video output setup.
         bridge.stream.emplace(*session, handle, video);
+    }
+    if (!player)
+        player = create_player(options.headless, session != nullptr);
+    auto* mpv = player.get();
+    if (session) {
         check(mpv_stream_cb_add_ro(mpv, "tormpv", &bridge, Bridge::open), "stream registration");
-        check(mpv_set_property_string(mpv, "force-media-title",
-                                      fs::path(video.path).filename().c_str()),
-              "media title");
+        check(mpv_set_property_string(mpv, "force-media-title", title.c_str()), "media title");
         const char* bind[] = {"define-section", "tormpv", "t script-message tormpv-stats", "force",
                               nullptr};
         const char* enable[] = {"enable-section", "tormpv", nullptr};

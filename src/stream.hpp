@@ -7,7 +7,6 @@
 #include <libtorrent/torrent_handle.hpp>
 
 #include <atomic>
-#include <set>
 #include <span>
 
 namespace tormpv {
@@ -32,7 +31,8 @@ class Stream {
     int piece_size_;
     int last_;
     std::int64_t position_ = 0;
-    std::set<int> window_;
+    int window_begin_ = 0;
+    int window_end_ = 0;
     std::atomic<bool> cancelled_ = false;
     std::atomic<std::int64_t> bytes_per_second_ = 1024 * 1024;
     int current_ = -1;

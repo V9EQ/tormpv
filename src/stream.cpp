@@ -16,7 +16,18 @@ Stream::Stream(lt::session& session, lt::torrent_handle handle, Video video)
     : session_(session), handle_(std::move(handle)), video_(std::move(video)),
       piece_size_(handle_.torrent_file()->piece_length()),
       last_(int((video_.offset + video_.size - 1) / piece_size_)) {
-    schedule(int(video_.offset / piece_size_));
+    const int first = int(video_.offset / piece_size_);
+    handle_.piece_priority(lt::piece_index_t{first}, lt::top_priority);
+    handle_.set_piece_deadline(lt::piece_index_t{first}, 0);
+    // Keep the final piece wanted even after the first read: MP4 indexes and
+    // Matroska cues can otherwise be cancelled halfway through a probe.
+    if (last_ != first) {
+        handle_.piece_priority(lt::piece_index_t{last_}, lt::top_priority);
+        handle_.set_piece_deadline(lt::piece_index_t{last_}, 500);
+    }
+    window_begin_ = first;
+    window_end_ = first + 1;
+    schedule(first);
 }
 
 void Stream::set_bitrate(std::int64_t bits_per_second) {
@@ -31,29 +42,26 @@ void Stream::schedule(int first) {
     const auto bytes = std::clamp<std::int64_t>(8 * rate, 4 << 20, 64 << 20);
     const int count = std::clamp(int((bytes + piece_size_ - 1) / piece_size_), 2, 128);
     const int end = std::min(last_ + 1, first + count);
-    std::set<int> next;
-    for (int i = first; i < end; ++i)
-        next.insert(i);
-    // MP4 indexes and Matroska cues may live at the end of the file.
-    if (first == video_.offset / piece_size_)
-        next.insert(last_);
-
-    for (int i : next) {
-        const lt::piece_index_t piece{i};
-        if (!window_.contains(i))
-            handle_.piece_priority(piece, lt::top_priority);
-        if (i == first || window_.contains(i))
+    // Update only the difference between the two half-open ranges. No per-piece
+    // allocations and no priority churn for pieces already in flight.
+    for (int i = first; i < end; ++i) {
+        if (i == last_ || (i >= window_begin_ && i < window_end_))
             continue;
-        const int delay = i >= end ? 500 : int(1000LL * (i - first) * piece_size_ / rate);
-        handle_.set_piece_deadline(piece, std::min(delay, 8000));
-    }
-    for (int i : window_) {
-        if (!next.contains(i)) {
-            handle_.reset_piece_deadline(lt::piece_index_t{i});
-            handle_.piece_priority(lt::piece_index_t{i}, lt::dont_download);
+        const lt::piece_index_t piece{i};
+        handle_.piece_priority(piece, lt::top_priority);
+        if (i != first) {
+            const auto delay = 1000LL * (i - first) * piece_size_ / rate;
+            handle_.set_piece_deadline(piece, int(std::min(delay, 8000LL)));
         }
     }
-    window_.swap(next);
+    for (int i = window_begin_; i < window_end_; ++i) {
+        if (i == last_ || (i >= first && i < end))
+            continue;
+        handle_.reset_piece_deadline(lt::piece_index_t{i});
+        handle_.piece_priority(lt::piece_index_t{i}, lt::dont_download);
+    }
+    window_begin_ = first;
+    window_end_ = end;
 }
 
 bool Stream::load_piece(int index) {
