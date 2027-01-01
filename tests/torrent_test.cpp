@@ -52,6 +52,20 @@ TEST(Cache, SeparatePrivateDirectories) {
     EXPECT_TRUE(fs::exists(first.path()));
 }
 
+TEST(Cache, RestoresOnlyDhtEndpointsAndIgnoresCorruptState) {
+    CacheDir root(fs::temp_directory_path());
+    auto state = session_settings(root.path());
+    EXPECT_TRUE(state.dht_state.nodes.empty());
+    state.dht_state.nodes.emplace_back(lt::make_address("127.0.0.1"), 6543);
+    state.settings.set_bool(lt::settings_pack::ssrf_mitigation, false);
+    save_bootstrap_nodes(root.path(), state);
+    auto restored = session_settings(root.path());
+    EXPECT_EQ(restored.dht_state.nodes, state.dht_state.nodes);
+    EXPECT_TRUE(restored.settings.get_bool(lt::settings_pack::ssrf_mitigation));
+    std::ofstream(root.path() / "dht.dat") << "corrupt";
+    EXPECT_TRUE(session_settings(root.path()).dht_state.nodes.empty());
+}
+
 TEST(Selection, LargestOrExplicitIndex) {
     const std::vector<Video> files{{2, "sample.mp4", 0, 10}, {4, "movie.mkv", 10, 100}};
     EXPECT_EQ(select_video(files, {}).index, 4);

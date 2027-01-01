@@ -1,6 +1,7 @@
 #pragma once
 
 #include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/session_params.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_info.hpp>
 
@@ -23,6 +24,8 @@ bool is_magnet(const std::string& source);
 bool is_torrent(const std::string& source);
 libtorrent::add_torrent_params parse_source(const std::string& source);
 libtorrent::settings_pack network_settings();
+libtorrent::session_params session_settings(const std::filesystem::path& root);
+void save_bootstrap_nodes(const std::filesystem::path& root, libtorrent::session_params state);
 std::vector<Video> videos(const libtorrent::torrent_info& info);
 Video select_video(const std::vector<Video>& files, std::optional<int> index);
 

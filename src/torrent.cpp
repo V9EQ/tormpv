@@ -2,11 +2,13 @@
 
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/session_handle.hpp>
 #include <libtorrent/torrent_flags.hpp>
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -47,6 +49,46 @@ lt::settings_pack network_settings() {
     settings.set_bool(lt::settings_pack::close_redundant_connections, false);
     settings.set_bool(lt::settings_pack::ssrf_mitigation, true);
     return settings;
+}
+
+lt::session_params session_settings(const fs::path& root) {
+    lt::session_params params(network_settings());
+    std::ifstream file(root / "dht.dat", std::ios::binary | std::ios::ate);
+    const auto size = file.tellg();
+    if (size <= 0 || size > 1024 * 1024)
+        return params;
+    std::vector<char> bytes(static_cast<std::size_t>(size));
+    if (file.seekg(0).read(bytes.data(), size)) {
+        try {
+            auto saved = lt::read_session_params(bytes, lt::session_handle::save_dht_state);
+            params.dht_state.nodes = std::move(saved.dht_state.nodes);
+            params.dht_state.nodes6 = std::move(saved.dht_state.nodes6);
+        } catch (const std::exception&) {
+            // A stale or corrupt routing cache must never block a cold start.
+        }
+    }
+    return params;
+}
+
+void save_bootstrap_nodes(const fs::path& root, lt::session_params state) {
+    if (state.dht_state.nodes.empty() && state.dht_state.nodes6.empty())
+        return;
+    try {
+        state.dht_state.nids.clear(); // Retain bootstrap endpoints, not our node identities.
+        const auto bytes = lt::write_session_params_buf(state, lt::session_handle::save_dht_state);
+        // Publish a complete file atomically, even with several players running.
+        CacheDir staging(root);
+        const auto path = staging.path() / "dht.dat";
+        std::ofstream file;
+        file.exceptions(std::ios::failbit | std::ios::badbit);
+        file.open(path, std::ios::binary);
+        file.write(bytes.data(), bytes.size());
+        file.close();
+        fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write);
+        fs::rename(path, root / "dht.dat");
+    } catch (const std::exception& error) {
+        std::cerr << "Cannot save DHT cache: " << error.what() << '\n';
+    }
 }
 
 std::vector<Video> videos(const lt::torrent_info& info) {

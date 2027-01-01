@@ -70,11 +70,13 @@ void run(const Options& options) {
     auto params = parse_source(options.source);
     if (options.list && params.ti)
         return list_videos(*params.ti);
-    CacheDir cache(app_path("XDG_CACHE_HOME", ".cache"));
+    const auto root = app_path("XDG_CACHE_HOME", ".cache");
+    CacheDir cache(root);
     params.save_path = cache.path();
-    libtorrent::session session(network_settings());
+    libtorrent::session session(session_settings(root));
     auto handle = session.add_torrent(std::move(params));
     play(options, &session, handle);
+    save_bootstrap_nodes(root, session.session_state(libtorrent::session::save_dht_state));
 }
 } // namespace
 
