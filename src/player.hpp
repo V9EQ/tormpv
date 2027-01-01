@@ -3,7 +3,7 @@
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
 
-#include <csignal>
+#include <atomic>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -17,7 +17,9 @@ struct Options {
     bool headless = false;
 };
 
-inline volatile std::sig_atomic_t interrupted = 0;
+// Written from signal handlers; never lock or call libmpv from a handler.
+static_assert(std::atomic<int>::is_always_lock_free);
+inline std::atomic<int> interrupted = 0;
 std::filesystem::path app_path(const char* variable, const char* fallback);
 void list_videos(const libtorrent::torrent_info& info);
 void play(const Options& options, libtorrent::session* session = nullptr,

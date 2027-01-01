@@ -3,6 +3,7 @@
 
 #include <charconv>
 #include <clocale>
+#include <csignal>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>

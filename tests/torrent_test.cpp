@@ -145,6 +145,15 @@ TEST_F(Swarm, ReadsUnalignedFileAndSeeksWithoutDownloadingTheMiddle) {
     EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
     EXPECT_EQ(handle.piece_priority(lt::piece_index_t{200}), lt::dont_download);
     EXPECT_EQ(handle.piece_priority(lt::piece_index_t{400}), lt::dont_download);
+
+    const auto distant = 300 * 16384 + 7;
+    ASSERT_FALSE(handle.have_piece(lt::piece_index_t{300}));
+    ASSERT_EQ(stream.seek(distant), distant);
+    const auto read = stream.read(buffer);
+    ASSERT_GT(read, 0);
+    EXPECT_EQ(std::string_view(buffer.data(), read), std::string_view(movie).substr(distant, read));
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{5}), lt::dont_download);
 }
 
 TEST_F(Swarm, ResolvesMagnetAndReadsFromSeed) {
@@ -191,6 +200,19 @@ TEST_F(Swarm, ReadsV2Torrent) {
     std::array<char, 100> buffer{};
     ASSERT_EQ(stream.read(buffer), 100);
     EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
+}
+
+TEST_F(Swarm, ShutsDownLibmpvDuringBuffering) {
+    auto input = parse_source(source.string());
+    input.save_path = cache.path();
+    handle = client.add_torrent(input);
+    Options options{.source = source.string(), .file = {}, .headless = true};
+    auto playback = std::async(std::launch::async, [&] { play(options, &client, handle); });
+    EXPECT_EQ(playback.wait_for(300ms), std::future_status::timeout);
+    interrupted = 1;
+    EXPECT_EQ(playback.wait_for(2s), std::future_status::ready);
+    interrupted = 0;
+    EXPECT_NO_THROW(playback.get());
 }
 
 TEST_F(Swarm, CancelsBlockedReadWithoutPeers) {
