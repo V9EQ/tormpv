@@ -1,0 +1,267 @@
+#include "player.hpp"
+#include "stream.hpp"
+
+#include <libtorrent/torrent_status.hpp>
+#include <mpv/client.h>
+#include <mpv/stream_cb.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <format>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+
+namespace tormpv {
+namespace fs = std::filesystem;
+namespace lt = libtorrent;
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+
+fs::path app_path(const char* variable, const char* fallback) {
+    if (const char* root = std::getenv(variable); root && fs::path(root).is_absolute())
+        return fs::path(root) / "tormpv";
+    if (const char* home = std::getenv("HOME"); home && fs::path(home).is_absolute())
+        return fs::path(home) / fallback / "tormpv";
+    throw std::runtime_error(std::string("set HOME or ") + variable);
+}
+
+void list_videos(const lt::torrent_info& info) {
+    const auto files = videos(info);
+    if (files.empty())
+        throw std::runtime_error("no supported video files in this torrent");
+    for (const auto& file : files)
+        std::cout << std::format("{}\t{:.1f} MiB\t{}\n", file.index, file.size / 1048576.0,
+                                 file.path);
+}
+
+namespace {
+void check(int result, const char* action) {
+    if (result < 0)
+        throw std::runtime_error(std::string(action) + ": " + mpv_error_string(result));
+}
+
+using Player = std::unique_ptr<mpv_handle, decltype(&mpv_terminate_destroy)>;
+
+Player create_player(bool headless, bool torrent) {
+    Player player(mpv_create(), mpv_terminate_destroy);
+    if (!player)
+        throw std::runtime_error("cannot create libmpv instance");
+    auto option = [&](const char* key, const char* value) {
+        check(mpv_set_option_string(player.get(), key, value), key);
+    };
+    // Keep all paths separate even for mpv commands invoked via key bindings.
+    option("config", "no");
+    option("config-dir", app_path("XDG_CONFIG_HOME", ".config").c_str());
+    option("watch-later-dir", (app_path("XDG_STATE_HOME", ".local/state") / "watch_later").c_str());
+    option("gpu-shader-cache-dir", (app_path("XDG_CACHE_HOME", ".cache") / "shaders").c_str());
+    option("load-scripts", "no");
+    option("resume-playback", "no");
+    option("ytdl", "no");
+    option("idle", "yes");
+    option("title", "${media-title} — tormpv");
+    option("audio-client-name", "tormpv");
+    if (headless) {
+        option("vo", "null");
+        option("ao", "null");
+        option("untimed", "yes");
+    } else {
+        option("input-default-bindings", "yes");
+        option("input-vo-keyboard", "yes");
+        option("osc", "yes");
+        option("hwdec", "auto-safe");
+        option("force-window", "immediate");
+    }
+    if (torrent) {
+        option("access-references", "no");
+        option("autoload-files", "no");
+        option("cache", "yes");
+        option("cache-secs", "20");
+        option("cache-pause-initial", "no");
+        option("demuxer-max-bytes", "128MiB");
+        option("demuxer-max-back-bytes", "32MiB");
+    }
+    check(mpv_request_log_messages(player.get(), "error"), "logging");
+    check(mpv_initialize(player.get()), "mpv initialization");
+    return player;
+}
+
+// The callbacks run on libmpv threads. Never call back into mpv from here, and never
+// propagate a C++ exception through its C ABI. The player is destroyed before this bridge.
+struct Bridge {
+    std::optional<Stream> stream;
+    std::atomic_flag active{};
+    std::atomic<bool> failed = false;
+
+    static int open(void* data, char* uri, mpv_stream_cb_info* info) noexcept {
+        auto& bridge = *static_cast<Bridge*>(data);
+        if (std::string_view(uri) != "tormpv://video" || bridge.active.test_and_set())
+            return MPV_ERROR_LOADING_FAILED;
+        info->cookie = data;
+        info->read_fn = [](void* ptr, char* out, std::uint64_t length) noexcept -> std::int64_t {
+            auto& self = *static_cast<Bridge*>(ptr);
+            try {
+                return self.stream->read({out, length});
+            } catch (const std::exception& error) {
+                std::fprintf(stderr, "tormpv: %s\n", error.what());
+            } catch (...) {
+                std::fprintf(stderr, "tormpv: unexpected stream error\n");
+            }
+            self.failed = true;
+            return -1;
+        };
+        info->seek_fn = [](void* ptr, std::int64_t offset) noexcept {
+            return static_cast<Bridge*>(ptr)->stream->seek(offset);
+        };
+        info->size_fn = [](void* ptr) noexcept {
+            return static_cast<Bridge*>(ptr)->stream->size();
+        };
+        info->cancel_fn = [](void* ptr) noexcept { static_cast<Bridge*>(ptr)->stream->cancel(); };
+        info->close_fn = [](void* ptr) noexcept { static_cast<Bridge*>(ptr)->active.clear(); };
+        return 0;
+    }
+};
+
+void show(mpv_handle* player, const std::string& text) {
+    const char* command[] = {"show-text", text.c_str(), "1300", nullptr};
+    check(mpv_command_async(player, 0, command), "OSD");
+}
+
+double number(mpv_handle* player, const char* property) {
+    double value = 0;
+    if (mpv_get_property(player, property, MPV_FORMAT_DOUBLE, &value) < 0)
+        return 0;
+    return value;
+}
+
+std::string stats(const lt::torrent_status& status, double buffer) {
+    return std::format("↓ {:.1f} MiB/s   ↑ {:.1f} MiB/s   {} peers ({} seeds)   {:.1f}s buffered",
+                       status.download_payload_rate / 1048576.0,
+                       status.upload_payload_rate / 1048576.0, status.num_peers, status.num_seeds,
+                       buffer);
+}
+
+bool wait_metadata(lt::torrent_handle handle, mpv_handle* player) {
+    const auto deadline = Clock::now() + 90s;
+    auto update = Clock::now();
+    while (!interrupted) {
+        const auto status = handle.status({});
+        if (status.errc)
+            throw std::runtime_error(status.errc.message());
+        if (status.has_metadata)
+            return true;
+        if (Clock::now() > deadline)
+            throw std::runtime_error("timed out waiting for magnet metadata");
+        if (Clock::now() >= update) {
+            const auto message = std::format("Waiting for metadata · {} peers", status.num_peers);
+            if (player)
+                show(player, message);
+            else
+                std::cerr << message << '\n';
+            update = Clock::now() + 1s;
+        }
+        if (!player)
+            std::this_thread::sleep_for(100ms);
+        else if (mpv_wait_event(player, 0.1)->event_id == MPV_EVENT_SHUTDOWN)
+            return false;
+    }
+    return false;
+}
+} // namespace
+
+void play(const Options& options, lt::session* session, lt::torrent_handle handle) {
+    const auto start = Clock::now();
+    Bridge bridge;
+    Player player(nullptr, mpv_terminate_destroy);
+    if (!options.list)
+        player = create_player(options.headless, session != nullptr);
+    auto* mpv = player.get();
+    if (session) {
+        if (!wait_metadata(handle, mpv))
+            return;
+        const auto info = handle.torrent_file();
+        if (options.list)
+            return list_videos(*info);
+        const auto video = select_video(videos(*info), options.file);
+        std::cerr << "Streaming: " << video.path << '\n';
+        bridge.stream.emplace(*session, handle, video);
+        check(mpv_stream_cb_add_ro(mpv, "tormpv", &bridge, Bridge::open), "stream registration");
+        check(mpv_set_property_string(mpv, "force-media-title",
+                                      fs::path(video.path).filename().c_str()),
+              "media title");
+        const char* bind[] = {"define-section", "tormpv", "t script-message tormpv-stats", "force",
+                              nullptr};
+        const char* enable[] = {"enable-section", "tormpv", nullptr};
+        check(mpv_command(mpv, bind), "bind stats");
+        check(mpv_command(mpv, enable), "enable stats");
+    }
+
+    const char* load[] = {"loadfile", session ? "tormpv://video" : options.source.c_str(), nullptr};
+    check(mpv_command(mpv, load), "loadfile");
+    bool started = false;
+    bool show_stats = false;
+    auto update = Clock::now();
+    while (!interrupted) {
+        auto* event = mpv_wait_event(mpv, 0.1);
+        if (bridge.failed)
+            throw std::runtime_error("torrent read failed");
+        switch (event->event_id) {
+        case MPV_EVENT_SHUTDOWN:
+            return;
+        case MPV_EVENT_LOG_MESSAGE:
+            std::cerr << static_cast<mpv_event_log_message*>(event->data)->text;
+            break;
+        case MPV_EVENT_END_FILE: {
+            const auto& end = *static_cast<mpv_event_end_file*>(event->data);
+            if (end.reason == MPV_END_FILE_REASON_ERROR)
+                check(end.error, "playback");
+            if (end.reason == MPV_END_FILE_REASON_REDIRECT)
+                break;
+            if (!started && end.reason == MPV_END_FILE_REASON_EOF)
+                throw std::runtime_error("end of file before playback started");
+            return;
+        }
+        case MPV_EVENT_PLAYBACK_RESTART:
+            if (!started) {
+                std::cerr << std::format(
+                    "Playback started in {:.2f}s\n",
+                    std::chrono::duration<double>(Clock::now() - start).count());
+                started = true;
+                if (session && !options.headless)
+                    show(mpv, "");
+            }
+            break;
+        case MPV_EVENT_CLIENT_MESSAGE: {
+            const auto& msg = *static_cast<mpv_event_client_message*>(event->data);
+            if (msg.num_args && std::string_view(msg.args[0]) == "tormpv-stats") {
+                show_stats = !show_stats;
+                update = Clock::now();
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        if (session && Clock::now() >= update) {
+            const auto status = handle.status({});
+            if (status.errc)
+                throw std::runtime_error(status.errc.message());
+            if (started)
+                bridge.stream->set_bitrate(number(mpv, "video-bitrate") +
+                                           number(mpv, "audio-bitrate"));
+            if (!started || show_stats) {
+                const auto line = stats(status, number(mpv, "demuxer-cache-duration"));
+                if (!options.headless)
+                    show(mpv, started ? line : "Buffering…\n" + line);
+                else
+                    std::cerr << line << '\n';
+            }
+            update = Clock::now() + 1s;
+        }
+    }
+}
+} // namespace tormpv

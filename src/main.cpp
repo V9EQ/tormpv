@@ -1,0 +1,100 @@
+#include "player.hpp"
+#include "torrent.hpp"
+
+#include <charconv>
+#include <clocale>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+using namespace tormpv;
+
+void usage() {
+    std::cout << R"(Usage: tormpv [OPTIONS] SOURCE
+
+Play a local .torrent, a quoted magnet link, a video file or a direct media URL.
+By default the largest video in a torrent is selected.
+
+  --list       List videos and torrent file indexes without playing
+  --file N     Play the video at index N from --list
+  --headless   Decode without display or sound (for diagnostics)
+  --help       Show this help
+  --version    Print version
+  --           End option parsing
+
+Player keys: Space pause, arrows seek, f fullscreen, t torrent stats, q quit.
+)";
+}
+
+Options parse_args(int argc, char** argv) {
+    Options options;
+    bool positional = false;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg(argv[i]);
+        if (!positional && arg == "--") {
+            positional = true;
+        } else if (!positional && arg == "--list") {
+            options.list = true;
+        } else if (!positional && arg == "--headless") {
+            options.headless = true;
+        } else if (!positional && arg == "--file") {
+            if (++i == argc || options.file)
+                throw std::invalid_argument("expected one --file INDEX");
+            std::string_view value(argv[i]);
+            int index = 0;
+            auto [end, error] = std::from_chars(value.begin(), value.end(), index);
+            if (error != std::errc{} || end != value.end() || index < 0)
+                throw std::invalid_argument("expected a nonnegative file index");
+            options.file = index;
+        } else if (!positional && arg.starts_with('-')) {
+            throw std::invalid_argument("unknown option: " + std::string(arg));
+        } else if (options.source.empty()) {
+            options.source = arg;
+        } else {
+            throw std::invalid_argument("expected exactly one source");
+        }
+    }
+    if (options.source.empty())
+        throw std::invalid_argument("missing source; see --help");
+    if ((options.list || options.file) && !is_torrent(options.source))
+        throw std::invalid_argument("--list and --file require a torrent or magnet link");
+    if (options.list && (options.file || options.headless))
+        throw std::invalid_argument("--list cannot be combined with playback options");
+    return options;
+}
+
+void run(const Options& options) {
+    if (!is_torrent(options.source))
+        return play(options);
+    auto params = parse_source(options.source);
+    if (options.list && params.ti)
+        return list_videos(*params.ti);
+    CacheDir cache(app_path("XDG_CACHE_HOME", ".cache"));
+    params.save_path = cache.path();
+    libtorrent::session session(network_settings());
+    auto handle = session.add_torrent(std::move(params));
+    play(options, &session, handle);
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    std::setlocale(LC_NUMERIC, "C");
+    if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) {
+        usage();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::cout << "tormpv " TORMPV_VERSION "\n";
+        return 0;
+    }
+    std::signal(SIGINT, [](int sig) { tormpv::interrupted = sig; });
+    std::signal(SIGTERM, [](int sig) { tormpv::interrupted = sig; });
+    try {
+        run(parse_args(argc, argv));
+        return tormpv::interrupted ? 128 + tormpv::interrupted : 0;
+    } catch (const std::exception& error) {
+        std::cerr << "tormpv: " << error.what() << '\n';
+        return 1;
+    }
+}

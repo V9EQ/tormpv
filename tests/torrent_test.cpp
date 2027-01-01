@@ -1,3 +1,4 @@
+#include "player.hpp"
 #include "stream.hpp"
 
 #include <gtest/gtest.h>
@@ -75,6 +76,10 @@ class Swarm : public ::testing::Test {
     void SetUp() override {
         for (std::size_t i = 0; i < movie.size(); ++i)
             movie[i] = char((i * 31 + i / 1024) % 251);
+        write_torrent(lt::create_torrent::v1_only);
+    }
+
+    void write_torrent(lt::create_flags_t mode) {
         fs::create_directory(root.path() / "show");
         std::ofstream(root.path() / "show/a.txt") << "prefix";
         std::ofstream(root.path() / "show/b.MKV", std::ios::binary) << movie;
@@ -82,7 +87,7 @@ class Swarm : public ::testing::Test {
         lt::create_torrent torrent({{"show/a.txt", 6},
                                     {"show/b.MKV", std::int64_t(movie.size())},
                                     {"show/c.mp4", 512 * 1024}},
-                                   16384, lt::create_torrent::v1_only);
+                                   16384, mode);
         lt::set_piece_hashes(torrent, root.path().string());
         auto bytes = torrent.generate_buf();
         std::ofstream(source, std::ios::binary).write(bytes.data(), bytes.size());
@@ -149,6 +154,29 @@ TEST_F(Swarm, SlidesWindowAcrossAnEntireFile) {
     }
     EXPECT_EQ(stream.read(buffer), 0);
     EXPECT_FALSE(handle.have_piece(lt::piece_index_t{400}));
+}
+
+TEST_F(Swarm, DecodesSelectedVideoWithLibmpv) {
+    std::ifstream fixture(FIXTURE_PATH, std::ios::binary);
+    ASSERT_TRUE(fixture);
+    movie.assign(std::istreambuf_iterator<char>(fixture), {});
+    write_torrent({}); // Hybrid v1/v2 with pad files.
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    const auto files = videos(*handle.torrent_file());
+    ASSERT_EQ(files.size(), 2U);
+    Options options{.source = source.string(), .file = files.front().index, .headless = true};
+    ASSERT_NO_THROW(play(options, &client, handle));
+    EXPECT_GT(handle.status().total_payload_download, 0);
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{handle.torrent_file()->num_pieces() - 1}));
+}
+
+TEST_F(Swarm, ReadsV2Torrent) {
+    write_torrent(lt::create_torrent::v2_only);
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    Stream stream(client, handle, select_video(videos(*handle.torrent_file()), {}));
+    std::array<char, 100> buffer{};
+    ASSERT_EQ(stream.read(buffer), 100);
+    EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
 }
 
 TEST_F(Swarm, CancelsBlockedReadWithoutPeers) {
