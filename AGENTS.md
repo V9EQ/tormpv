@@ -1,0 +1,47 @@
+# Working on tormpv
+
+Scope: the entire repository. See [README.md](README.md) for user-facing behavior and dependencies. Use English only for all documentation, identifiers, code comments, CLI messages, and commits.
+
+## Boundaries
+
+- tormpv is a standalone Linux application. Do not patch or replace mpv, install scripts in its directories, import user settings or change desktop associations.
+- Do not install packages globally, run a privileged install, publish changes or interact with public torrents as part of routine development. Use the loopback fixtures below.
+- Never commit downloaded media, real magnet links, tracker credentials, session state, IDE files, local headers or build outputs. Keep temporary work in an ignored `build-*` directory.
+
+## Build and verify
+
+Run from the repository root. Use a separate directory for each generator, toolchain and build type.
+
+```sh
+cmake -S . -B build-dev -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+cmake --build build-dev --parallel 3
+ctest --test-dir build-dev --parallel 3 --output-on-failure
+clang-format --dry-run --Werror src/*.cpp src/*.hpp tests/*.cpp
+git diff --check
+```
+
+For changes to callback ownership, buffer arithmetic or cancellation, repeat the tests with sanitizers:
+
+```sh
+cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'
+cmake --build build-asan --parallel 2
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir build-asan --parallel 2 --output-on-failure
+```
+
+For a display smoke test run `./build-dev/tormpv build-dev/fixture.mp4` on a test display. `--headless` tests decoding, not window creation or hardware acceleration. Never claim public swarm performance based on loopback timings.
+
+## Code map and invariants
+
+- `src/main.cpp`: parse CLI arguments and own the cache and session. `--list` on a local `.torrent` must not open a network session. Ordinary media must bypass libtorrent.
+- `src/torrent.*`: source parsing, file selection, storage and DHT endpoints. Treat metadata as untrusted. Never construct disk reads from torrent paths. Store only bootstrap endpoints across sessions, not torrent history or session settings.
+- `src/stream.*`: map file-relative reads into torrent pieces. Keep file and byte offsets 64-bit. Never read outside the video, even when a boundary piece includes adjacent files. Only return verified buffers; a missing piece is not EOF. Keep the active window bounded and remove stale priorities after seeks.
+- `src/player.*`: own libmpv, handle events and implement the C callback bridge. Never call mpv from stream callbacks or let exceptions cross the C ABI. Exactly one reader consumes session alerts. Cancellation must not wait on I/O. Destroy mpv before the bridge, the bridge before libtorrent, and libtorrent before deleting its private session directory.
+- `tests/torrent_test.cpp`: GoogleTest integration tests. Keep both peers on loopback, disable DHT, LSD, UPnP and NAT-PMP, and do not add external trackers or web seeds. Use bounded waits and generated data. A new seek test must distinguish a cold piece from the already-prefetched tail.
+
+## Change discipline
+
+Use C++20, RAII, explicit ownership and the repository `.clang-format`. Prefer small focused changes. Avoid additional services, synchronous network operations on the player event loop and unbounded queues. Add a regression test for each behavioral fix. Update `--help` and README examples in the same change as CLI behavior.
+
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `type(scope): imperative summary`, lowercase English, no trailing period. Examples: `fix(stream): clamp reads at the selected file boundary`, `test(player): cover cancellation before playback`, `docs(readme): explain cache lifetime`. Keep each commit buildable. Stage only relevant files and inspect `git diff --cached --check` and `git status --short` before committing.
