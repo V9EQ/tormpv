@@ -32,6 +32,7 @@
 #include <vector>
 
 namespace tormpv {
+static_assert(LIBTORRENT_VERSION_NUM >= 20010, "libtorrent 2.0.10 or newer required");
 namespace lt = libtorrent;
 namespace fs = std::filesystem;
 
@@ -108,16 +109,20 @@ void save_bootstrap_nodes(const fs::path& root, lt::session_params state) {
     }
 }
 
+const lt::file_storage& layout(const lt::torrent_info& info) {
+#if LIBTORRENT_VERSION_NUM >= 20100
+    return info.layout();
+#else
+    return info.files();
+#endif
+}
+
 std::vector<Video> videos(const lt::torrent_info& info) {
     static constexpr std::string_view formats[] = {
         ".mkv",  ".mp4", ".webm", ".avi", ".mov", ".m4v", ".mpg", ".mpeg", ".ts",
         ".m2ts", ".mts", ".flv",  ".wmv", ".ogv", ".vob", ".3gp", ".mxf",  ".asf"};
     std::vector<Video> result;
-#if LIBTORRENT_VERSION_NUM >= 20100
-    const auto& files = info.layout();
-#else
-    const auto& files = info.files();
-#endif
+    const auto& files = layout(info);
     for (auto i : files.file_range()) {
         if (files.file_size(i) <= 0 || files.pad_file_at(i) ||
             (files.file_flags(i) & lt::file_storage::flag_symlink))
@@ -131,7 +136,7 @@ std::vector<Video> videos(const lt::torrent_info& info) {
             if (static_cast<unsigned char>(c) < 32 || c == 127)
                 c = '?';
         }
-        result.push_back({int(i), std::move(path), files.file_offset(i), files.file_size(i)});
+        result.push_back({int(i), std::move(path), files.file_size(i)});
     }
     return result;
 }

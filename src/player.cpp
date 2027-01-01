@@ -30,6 +30,7 @@
 #include <vector>
 
 namespace tormpv {
+static_assert(MPV_CLIENT_API_VERSION >= MPV_MAKE_VERSION(2, 2), "libmpv API 2.2 or newer required");
 namespace lt = libtorrent;
 using std::chrono::milliseconds;
 using std::chrono::seconds;
@@ -128,7 +129,7 @@ struct Bridge {
     std::optional<Stream> stream;
     std::atomic_flag active;
     std::atomic<bool> failed = false;
-    std::atomic<std::int64_t> bitrate = 0;
+    std::atomic<double> bitrate = 0;
 
     void prepare(const lt::torrent_info& info, std::optional<int> index) {
         const auto hashes = info.info_hashes();
@@ -345,8 +346,7 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
             if (status.errc)
                 throw std::runtime_error(status.errc.message());
             if (started)
-                bridge.bitrate = static_cast<std::int64_t>(number(mpv, "video-bitrate") +
-                                                           number(mpv, "audio-bitrate"));
+                bridge.bitrate = number(mpv, "video-bitrate") + number(mpv, "audio-bitrate");
             if (!started || show_stats) {
                 const auto line = stats(status, number(mpv, "demuxer-cache-duration"));
                 if (!options.headless)

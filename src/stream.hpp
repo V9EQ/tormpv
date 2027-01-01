@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <span>
 
 namespace tormpv {
@@ -15,13 +16,13 @@ namespace tormpv {
 // One reader per session. Only cancel() and set_bitrate() may run concurrently with read().
 class Stream {
   public:
-    Stream(libtorrent::session& session, libtorrent::torrent_handle handle, Video video);
-    std::int64_t size() const { return video_.size; }
+    Stream(libtorrent::session& session, libtorrent::torrent_handle handle, const Video& video);
+    std::int64_t size() const { return size_; }
     std::int64_t seek(std::int64_t offset);
     std::int64_t read(std::span<char> out);
     void cancel() { cancelled_ = true; }
     void release_window();
-    void set_bitrate(std::int64_t bits_per_second);
+    void set_bitrate(double bits_per_second);
 
   private:
     void schedule(int first);
@@ -29,8 +30,9 @@ class Stream {
 
     libtorrent::session& session_;
     libtorrent::torrent_handle handle_;
-    Video video_;
-    int piece_size_;
+    std::shared_ptr<const libtorrent::torrent_info> info_;
+    libtorrent::file_index_t file_;
+    std::int64_t size_;
     int last_;
     std::int64_t position_ = 0;
     int window_begin_ = 0;

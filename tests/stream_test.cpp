@@ -1,0 +1,132 @@
+#include "paths.hpp"
+#include "stream.hpp"
+#include "swarm.hpp"
+
+#include <libtorrent/address.hpp>
+#include <libtorrent/download_priority.hpp>
+
+#include <array>
+#include <future>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
+
+namespace tormpv::test {
+TEST_F(Swarm, ReadsUnalignedFileAndSeeksWithoutDownloadingTheMiddle) {
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    auto files = videos(*handle.torrent_file());
+    ASSERT_EQ(files.size(), 2U);
+    const auto file = playlist(files).front();
+    ASSERT_EQ(layout(*handle.torrent_file()).file_offset(lt::file_index_t{file.index}), 6);
+    Stream stream(client, handle, file);
+    std::array<char, 32768> buffer{};
+    const auto n = stream.read(buffer);
+    ASSERT_EQ(n, 16384 - 6);
+    EXPECT_EQ(std::string_view(buffer.data(), n), std::string_view(movie).substr(0, n));
+    EXPECT_EQ(stream.seek(file.size - 40), file.size - 40);
+    ASSERT_EQ(stream.read(buffer), 40);
+    EXPECT_EQ(std::string_view(buffer.data(), 40),
+              std::string_view(movie).substr(movie.size() - 40));
+    EXPECT_EQ(stream.read(buffer), 0);
+    EXPECT_EQ(stream.seek(-1), -1);
+    EXPECT_EQ(stream.seek(file.size + 1), -1);
+    EXPECT_EQ(stream.seek(11), 11);
+    EXPECT_EQ(stream.read(buffer), n - 11);
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{200}), lt::dont_download);
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{400}), lt::dont_download);
+
+    const auto distant = 300 * 16384 + 7;
+    ASSERT_FALSE(handle.have_piece(lt::piece_index_t{300}));
+    ASSERT_EQ(stream.seek(distant), distant);
+    const auto read = stream.read(buffer);
+    ASSERT_GT(read, 0);
+    EXPECT_EQ(std::string_view(buffer.data(), read), std::string_view(movie).substr(distant, read));
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{5}), lt::dont_download);
+    stream.release_window();
+    for (const auto priority : handle.get_piece_priorities())
+        EXPECT_EQ(priority, lt::dont_download);
+}
+
+TEST_F(Swarm, ResolvesMagnetAndReadsFromSeed) {
+    ASSERT_NO_FATAL_FAILURE(connect(true));
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
+    std::array<char, 100> buffer{};
+    ASSERT_EQ(stream.read(buffer), 100);
+    EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
+}
+
+TEST_F(Swarm, SlidesWindowAcrossAnEntireFile) {
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
+    stream.set_bitrate(std::numeric_limits<double>::max());
+    stream.set_bitrate(std::numeric_limits<double>::quiet_NaN());
+    std::array<char, 65536> buffer{};
+    std::size_t position = 0;
+    while (position < movie.size()) {
+        const auto n = stream.read(buffer);
+        ASSERT_GT(n, 0);
+        ASSERT_EQ(std::string_view(buffer.data(), n), std::string_view(movie).substr(position, n));
+        position += n;
+    }
+    EXPECT_EQ(stream.read(buffer), 0);
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{400}));
+}
+
+TEST_F(Swarm, ReadsV2Torrent) {
+    write_torrent(lt::create_torrent::v2_only);
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
+    std::array<char, 100> buffer{};
+    ASSERT_EQ(stream.read(buffer), 100);
+    EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
+}
+
+TEST_F(Swarm, RejectsMismatchedFileBoundsBeforeScheduling) {
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    auto video = videos(*input.ti).front();
+    ++video.size;
+    EXPECT_THROW(Stream(client, handle, video), std::invalid_argument);
+    video.index = input.ti->num_files();
+    EXPECT_THROW(Stream(client, handle, video), std::invalid_argument);
+}
+
+TEST_F(Swarm, CancelsBlockedReadWithoutPeers) {
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    Stream stream(client, handle, playlist(videos(*input.ti)).front());
+    auto read = std::async(std::launch::async, [&] {
+        std::array<char, 10> buffer{};
+        return stream.read(buffer);
+    });
+    EXPECT_EQ(read.wait_for(milliseconds{100}), std::future_status::timeout);
+    stream.cancel();
+    EXPECT_EQ(read.wait_for(seconds{1}), std::future_status::ready);
+    EXPECT_EQ(read.get(), -1);
+}
+
+TEST_F(Swarm, ReopensSamePieceAfterCancellingBlockedRead) {
+    ASSERT_NO_FATAL_FAILURE(start_seed());
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    const auto video = playlist(videos(*input.ti)).front();
+    std::array<char, 100> buffer{};
+    {
+        Stream first(client, handle, video);
+        auto read = std::async(std::launch::async, [&] { return first.read(buffer); });
+        EXPECT_EQ(read.wait_for(milliseconds{200}), std::future_status::timeout);
+        first.cancel();
+        EXPECT_EQ(read.get(), -1);
+        first.release_window();
+    }
+    Stream reopened(client, handle, video);
+    handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
+    ASSERT_EQ(reopened.read(buffer), 100);
+    EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
+}
+} // namespace tormpv::test

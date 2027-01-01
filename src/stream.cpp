@@ -20,11 +20,14 @@
 namespace tormpv {
 namespace lt = libtorrent;
 
-Stream::Stream(lt::session& session, lt::torrent_handle handle, Video video)
-    : session_(session), handle_(std::move(handle)), video_(std::move(video)),
-      piece_size_(handle_.torrent_file()->piece_length()),
-      last_(int((video_.offset + video_.size - 1) / piece_size_)) {
-    const int first = int(video_.offset / piece_size_);
+Stream::Stream(lt::session& session, lt::torrent_handle handle, const Video& video)
+    : session_(session), handle_(std::move(handle)), info_(handle_.torrent_file()),
+      file_(video.index), size_(video.size) {
+    if (!info_ || video.index < 0 || video.index >= info_->num_files() || size_ <= 0 ||
+        size_ != layout(*info_).file_size(file_))
+        throw std::invalid_argument("video does not match torrent metadata");
+    const int first = int(info_->map_file(file_, 0, 1).piece);
+    last_ = int(info_->map_file(file_, size_ - 1, 1).piece);
     handle_.piece_priority(lt::piece_index_t{first}, lt::top_priority);
     handle_.set_piece_deadline(lt::piece_index_t{first}, 0);
     // Keep the final piece wanted even after the first read: MP4 indexes and
@@ -48,17 +51,20 @@ void Stream::release_window() {
         handle_.piece_priority(lt::piece_index_t{last_}, lt::dont_download);
 }
 
-void Stream::set_bitrate(std::int64_t bits_per_second) {
-    if (bits_per_second > 0)
-        bytes_per_second_ =
-            std::clamp<std::int64_t>(bits_per_second / 8, 64 * 1024, 128 * 1024 * 1024);
+void Stream::set_bitrate(double bits_per_second) {
+    // Clamp mpv's estimate before converting to an integer. Ignore NaN and unknown rates.
+    if (bits_per_second > 0) {
+        const double rate = std::clamp(bits_per_second / 8, 64.0 * 1024, 128.0 * 1024 * 1024);
+        bytes_per_second_ = static_cast<std::int64_t>(rate);
+    }
 }
 
 void Stream::schedule(int first) {
     // About eight seconds beyond the demuxer's reads. Bound both bytes and scheduler work.
     const auto rate = bytes_per_second_.load();
     const auto bytes = std::clamp<std::int64_t>(8 * rate, 4 << 20, 64 << 20);
-    const int count = std::clamp(int((bytes + piece_size_ - 1) / piece_size_), 2, 128);
+    const auto piece_size = info_->piece_length();
+    const int count = std::clamp(int((bytes + piece_size - 1) / piece_size), 2, 128);
     const int end = std::min(last_ + 1, first + count);
     // Update only the difference between the two half-open ranges. No per-piece
     // allocations and no priority churn for pieces already in flight.
@@ -68,7 +74,7 @@ void Stream::schedule(int first) {
         const lt::piece_index_t piece{i};
         handle_.piece_priority(piece, lt::top_priority);
         if (i != first) {
-            const auto delay = 1000LL * (i - first) * piece_size_ / rate;
+            const auto delay = 1000LL * (i - first) * piece_size / rate;
             handle_.set_piece_deadline(piece, int(std::min(delay, 8000LL)));
         }
     }
@@ -99,7 +105,7 @@ bool Stream::load_piece(int index) {
             if (auto* error = lt::alert_cast<lt::torrent_error_alert>(alert))
                 throw std::runtime_error(error->error.message());
             auto* piece = lt::alert_cast<lt::read_piece_alert>(alert);
-            if (!piece || int(piece->piece) != index)
+            if (!piece || piece->handle != handle_ || int(piece->piece) != index)
                 continue;
             // libtorrent 2.0.10 can dispatch a deadline read before marking
             // the hash check complete. Requeue once on its network thread.
@@ -117,6 +123,9 @@ bool Stream::load_piece(int index) {
             return true;
         }
     }
+    // Withdraw alert_when_available before close clears deadlines. Otherwise libtorrent
+    // posts a cancellation error that a subsequent reader of this piece can receive.
+    handle_.set_piece_deadline(lt::piece_index_t{index}, 0);
     return false;
 }
 
@@ -133,18 +142,20 @@ std::int64_t Stream::read(std::span<char> out) {
         return -1;
     if (position_ == size() || out.empty())
         return 0;
-    const auto absolute = video_.offset + position_;
-    const auto index = int(absolute / piece_size_);
+    // Map one byte: peer_request describes a block, not the full mpv read buffer.
+    const auto request = info_->map_file(file_, position_, 1);
+    const int index = int(request.piece);
     if (index != current_ && !load_piece(index))
         return -1;
     // Never expose a neighbouring file that shares the first or last torrent piece.
-    const auto skip = absolute % piece_size_;
-    const auto length = std::min({std::int64_t(out.size()), size() - position_, data_size_ - skip});
-    if (length <= 0)
+    const auto skip = request.start;
+    if (skip < 0 || skip >= data_size_)
         throw std::runtime_error("invalid piece length");
+    const auto available = std::min<std::int64_t>(data_size_ - skip, size() - position_);
+    const auto length = std::min(out.size(), static_cast<std::size_t>(available));
     std::memcpy(out.data(), data_.get() + skip, length);
-    position_ += length;
-    return length;
+    position_ += static_cast<std::int64_t>(length);
+    return static_cast<std::int64_t>(length);
 }
 
 } // namespace tormpv
