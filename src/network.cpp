@@ -38,8 +38,10 @@ void configure_network(lt::settings_pack& settings, const NetworkOptions& option
     // Accept one adapter or unicast address, never a list, wildcard or port.
     lt::error_code ec;
     const auto address = lt::make_address(name, ec);
-    if ((!ec && (address.is_unspecified() || address.is_multicast())) ||
-        (ec && name.find_first_of(",:[]* \t\r\n") != std::string::npos))
+    // Windows address parsing can also accept an IPv4 endpoint with a port.
+    if (name.find_first_of(",[]* \t\r\n") != std::string::npos ||
+        (name.find(':') != std::string::npos && (ec || !address.is_v6())) ||
+        (!ec && (address.is_unspecified() || address.is_multicast())))
         throw std::invalid_argument("expected one network interface or local IP address");
     const auto listen = !ec && address.is_v6() ? "[" + name + "]:0" : name + ":0";
     settings.set_str(pack::listen_interfaces, listen);

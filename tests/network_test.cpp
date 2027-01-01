@@ -44,8 +44,11 @@ TEST(Network, BindsOneInterfaceAndDoesNotLimitDownloads) {
 
 TEST(Network, RejectsWildcardAndMultipleInterfaces) {
     auto settings = network_settings();
-    for (const auto* invalid : {"0.0.0.0", "::", "*", "eth0,eth1", "127.0.0.1:1"})
+    for (const auto* invalid : {"0.0.0.0", "::", "*", "eth0,eth1", "127.0.0.1:1", "[::1]:80",
+                                "127.0.0.1,::1", "127.0.0.1 "}) {
+        SCOPED_TRACE(invalid);
         EXPECT_THROW(configure_network(settings, {invalid}), std::invalid_argument);
+    }
     configure_network(settings, {"::1"});
     EXPECT_EQ(settings.get_str(lt::settings_pack::listen_interfaces), "[::1]:0");
     configure_network(settings, {"wg0"});
