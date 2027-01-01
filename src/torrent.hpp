@@ -29,17 +29,4 @@ const libtorrent::file_storage& layout(const libtorrent::torrent_info& info);
 std::vector<Video> videos(const libtorrent::torrent_info& info);
 std::vector<Video> playlist(std::vector<Video> files, std::optional<int> index = {});
 
-// Construct before the session: libtorrent must finish all disk I/O before cleanup.
-class CacheDir {
-  public:
-    explicit CacheDir(const std::filesystem::path& root);
-    ~CacheDir();
-    CacheDir(const CacheDir&) = delete;
-    CacheDir& operator=(const CacheDir&) = delete;
-    const std::filesystem::path& path() const { return path_; }
-
-  private:
-    std::filesystem::path path_;
-};
-
 } // namespace tormpv

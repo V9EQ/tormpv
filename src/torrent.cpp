@@ -1,4 +1,5 @@
 #include "torrent.hpp"
+#include "cache.hpp"
 #include "paths.hpp"
 
 #include <libtorrent/add_torrent_params.hpp>
@@ -12,22 +13,15 @@
 #include <libtorrent/version.hpp>
 
 #include <algorithm>
-#include <cerrno>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
-#ifdef _WIN32
-#include <random>
-#else
-#include <stdlib.h>
-#endif
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -181,33 +175,6 @@ std::vector<Video> playlist(std::vector<Video> files, std::optional<int> index) 
     std::ranges::sort(files,
                       [](const Video& a, const Video& b) { return natural_less(a.path, b.path); });
     return files;
-}
-
-CacheDir::CacheDir(const fs::path& root) {
-    fs::create_directories(root);
-#ifdef _WIN32
-    // Create atomically and inherit the per-user LocalAppData directory ACL.
-    std::random_device random;
-    for (int attempt = 0; attempt < 32; ++attempt) {
-        path_ = fs::absolute(root) /
-                ("session-" + std::to_string(random()) + "-" + std::to_string(random()));
-        if (fs::create_directory(path_))
-            return;
-    }
-    throw std::runtime_error("cannot allocate a unique session directory");
-#else
-    auto name = (fs::absolute(root) / "session-XXXXXX").string();
-    if (!mkdtemp(name.data()))
-        throw std::system_error(errno, std::generic_category(), "creating cache directory");
-    path_ = name;
-#endif
-}
-
-CacheDir::~CacheDir() {
-    std::error_code ec;
-    fs::remove_all(path_, ec);
-    if (ec)
-        std::cerr << "Cannot remove " << path_ << ": " << ec.message() << '\n';
 }
 
 } // namespace tormpv

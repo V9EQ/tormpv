@@ -52,22 +52,35 @@ int Bridge::load(mpv_handle* player) {
     return mpv_command(player, command);
 }
 
+void Bridge::check_error() const {
+    if (failed_)
+        std::rethrow_exception(error_);
+}
+
+// Only the active stream writes. Publish the first exception to the event loop
+// without crossing mpv's C ABI or blocking its cancellation callback.
+void Bridge::record_error() noexcept {
+    if (!failed_) {
+        error_ = std::current_exception();
+        failed_ = true;
+    }
+}
+
 // These callbacks run on libmpv threads. Never call back into mpv from here.
 int Bridge::open(void* data, char* uri, mpv_stream_cb_info* info) noexcept {
     auto& self = *static_cast<Bridge*>(data);
     const auto track = std::ranges::find(self.tracks_, std::string_view(uri), &Track::uri);
-    if (track == self.tracks_.end() || self.active_.test_and_set())
+    const Video* idle = nullptr;
+    if (track == self.tracks_.end() || self.failed_ ||
+        !self.active_.compare_exchange_strong(idle, &track->video))
         return MPV_ERROR_LOADING_FAILED;
     try {
         if (!self.stream_)
             self.stream_.emplace(self.session_, self.handle_, track->video);
         std::fprintf(stderr, "Streaming: %s\n", track->video.path.c_str());
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "tormpv: %s\n", error.what());
-        self.active_.clear();
-        return MPV_ERROR_LOADING_FAILED;
     } catch (...) {
-        self.active_.clear();
+        self.record_error();
+        self.active_ = nullptr;
         return MPV_ERROR_LOADING_FAILED;
     }
     info->cookie = data;
@@ -86,28 +99,23 @@ std::int64_t Bridge::read(void* data, char* out, std::uint64_t length) noexcept 
     try {
         if (const auto rate = self.bitrate_.exchange(0); rate > 0)
             self.stream_->set_bitrate(rate);
-        return self.stream_->read({out, length});
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "tormpv: %s\n", error.what());
+        return self.stream_->read({out, length}, &self.waiting_);
     } catch (...) {
-        std::fprintf(stderr, "tormpv: unexpected stream error\n");
+        self.record_error();
+        return -1;
     }
-    self.failed_ = true;
-    return -1;
 }
 
 void Bridge::close() noexcept {
     try {
         stream_->release_window();
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "tormpv: %s\n", error.what());
-        failed_ = true;
     } catch (...) {
-        failed_ = true;
+        record_error();
     }
     stream_.reset();
     bitrate_ = 0;
-    active_.clear();
+    waiting_ = -1;
+    active_ = nullptr;
 }
 
 } // namespace tormpv

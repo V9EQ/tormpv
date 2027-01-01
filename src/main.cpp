@@ -1,3 +1,5 @@
+#include "cache.hpp"
+#include "network.hpp"
 #include "paths.hpp"
 #include "player.hpp"
 #include "torrent.hpp"
@@ -29,13 +31,16 @@ Play a local .torrent, a quoted magnet link, a video file or a direct media URL.
 Torrent videos play in natural path order. Use --file to play just one.
 The active video can download in full, even when playback is paused.
 
-  --list       List videos and torrent file indexes without playing
-  --file N     Play the video at index N from --list
-  --no-resume  Ignore and leave saved playback positions unchanged
-  --headless   Decode without display, sound or playback checkpoints
-  --help       Show this help
-  --version    Print version
-  --           End option parsing
+  --list            List videos and torrent file indexes without playing
+  --file N          Play the video at index N from --list
+  --cache-dir PATH  Store temporary torrent data here (256 MiB free space reserve)
+  --interface NAME  Bind BitTorrent to one adapter or local IP (not a VPN kill switch)
+  --upload-limit N  Torrent upload bytes/s; K = KiB/s, M = MiB/s, 0 = unlimited
+  --no-resume       Ignore and leave saved playback positions unchanged
+  --headless        Decode without display, sound or playback checkpoints
+  --help            Show this help
+  --version         Print version
+  --                End option parsing
 
 Player keys: Space pause, arrows seek, f fullscreen, t torrent stats, q quit.
 Playlist: F8 list, > next, < previous, g then p to select a video.
@@ -45,6 +50,7 @@ Playlist: F8 list, > next, < previous, g then p to select a video.
 Options parse_args(int argc, char** argv) {
     Options options;
     bool positional = false;
+    bool upload_set = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
         if (!positional && arg == "--") {
@@ -55,6 +61,20 @@ Options parse_args(int argc, char** argv) {
             options.resume = false;
         } else if (!positional && arg == "--headless") {
             options.headless = true;
+        } else if (!positional && arg == "--interface") {
+            if (++i == argc || !options.network.interface_name.empty() || !*argv[i] ||
+                argv[i][0] == '-')
+                throw std::invalid_argument("expected one --interface NAME");
+            options.network.interface_name = argv[i];
+        } else if (!positional && arg == "--upload-limit") {
+            if (++i == argc || upload_set)
+                throw std::invalid_argument("expected one --upload-limit N");
+            options.network.upload_limit = parse_upload_limit(argv[i]);
+            upload_set = true;
+        } else if (!positional && arg == "--cache-dir") {
+            if (++i == argc || !options.cache_dir.empty() || !*argv[i] || argv[i][0] == '-')
+                throw std::invalid_argument("expected one --cache-dir PATH");
+            options.cache_dir = argv[i];
         } else if (!positional && arg == "--file") {
             if (++i == argc || options.file)
                 throw std::invalid_argument("expected one --file INDEX");
@@ -80,6 +100,10 @@ Options parse_args(int argc, char** argv) {
         throw std::invalid_argument("--list and --file require a torrent or magnet link");
     if (options.list && (options.file || options.headless))
         throw std::invalid_argument("--list cannot be combined with playback options");
+    if (!options.cache_dir.empty() && (options.list || !is_torrent(options.source)))
+        throw std::invalid_argument("--cache-dir requires torrent playback");
+    if ((upload_set || !options.network.interface_name.empty()) && !is_torrent(options.source))
+        throw std::invalid_argument("network options require a torrent or magnet link");
     return options;
 }
 
@@ -90,9 +114,13 @@ void run(const Options& options) {
     if (options.list && params.ti)
         return list_videos(*params.ti);
     const auto root = app_path(Directory::Cache);
-    CacheDir cache(root);
+    auto settings = session_settings(root);
+    configure_network(settings.settings, options.network);
+    SessionCache cache(options.cache_dir.empty() ? root : native_path(options.cache_dir));
     params.save_path = utf8_path(cache.path());
-    libtorrent::session session(session_settings(root));
+    libtorrent::session session(std::move(settings));
+    check_interface(session, options.network);
+    configure_peer_classes(session, options.network);
     auto handle = session.add_torrent(std::move(params));
     play(options, &session, handle);
     save_bootstrap_nodes(root, session.session_state(libtorrent::session::save_dht_state));

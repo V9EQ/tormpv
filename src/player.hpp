@@ -1,5 +1,7 @@
 #pragma once
 
+#include "network.hpp"
+
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -16,6 +18,8 @@ struct Options {
     bool list = false;
     bool headless = false;
     bool resume = true;
+    std::string cache_dir{};
+    NetworkOptions network{};
 };
 
 // Written from signal handlers; never lock or call libmpv from a handler.

@@ -28,7 +28,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   ctest --test-dir build/asan --parallel 2 --output-on-failure
 ```
 
-- `tests/torrent_test.cpp`: offline selection, paths and cache. `tests/stream_test.cpp`: boundaries, seeks and cancellation. `tests/player_test.cpp`: libmpv playback and resume. Keep the shared `tests/swarm.*` peers on loopback, DHT/LSD/UPnP/NAT-PMP off, no trackers or web seeds. Use generated data, bounded waits and cold pieces distinct from the prefetched tail. Keep `Swarm.*` discoverable by Windows CI.
+- `tests/cache_test.cpp`: locked sessions, cleanup and disk safety. `tests/network_test.cpp`: loopback binding and upload limits. `tests/torrent_test.cpp`: offline selection, paths and DHT. `tests/stream_test.cpp`: boundaries, seeks and cancellation. `tests/player_test.cpp`: libmpv playback and resume. Keep the shared `tests/swarm.*` peers on loopback, DHT/LSD/UPnP/NAT-PMP off, no trackers or web seeds. Use generated data, bounded waits and cold pieces distinct from the prefetched tail. Keep `Swarm.*` discoverable by Windows CI.
 - Use `-DTORMPV_TEST_LONG_STALL=ON` for 92-second late-seed checks or `-DTORMPV_TEST_GUI=ON` on a test display. Reset optional flags to `OFF` after use. Headless decoding does not test windows or hardware acceleration. Loopback timings do not predict public swarm performance.
 - Build Windows in MSYS2 CLANG64 only. Test the unpacked ZIP with only Windows directories on `PATH`. Report which platforms and checks actually ran.
 
@@ -38,6 +38,8 @@ Use C++20, RAII and explicit ownership. Prefer documented libmpv, libtorrent and
 
 - `src/main.cpp`: ordinary media bypasses libtorrent. Local `--list` stays offline. `packaging/tormpv.desktop` passes one source after `--`; without one, open an idle window without a picker or torrent session. Test GIO with the stub in `tests/desktop_handler.sh`.
 - `src/torrent.*`: keep original file indexes and natural playlist order. Treat metadata as untrusted. Never read from disk using torrent paths. Persist only DHT bootstrap endpoints, not torrent history or session settings.
+- `src/cache.*`: keep the lock outside the torrent payload until session shutdown. Never reclaim unmarked, linked or locked directories. Check free space before scheduling each track and during playback.
+- `src/network.*`: bind incoming and outgoing torrent sockets together. Do not promise DNS or VPN leak protection. `src/status.*`: distinguish verified file bytes from mpv's seekable time ranges.
 - `src/stream.*`: use libtorrent file mapping and verified buffers. Keep byte offsets 64-bit and reads inside the selected file. Missing pieces are not EOF. Bound urgent deadlines, not bandwidth. Allow background downloads only for the active video. Demote stale priorities on seek and clear all requests on track close.
 - `src/player.*`: own libmpv, its event loop and isolated `watch_later`. Use native playlist selection for resume.
 - `src/bridge.*`: build stable torrent URIs and register the read-only stream protocol. Only one reader consumes session alerts. Never call mpv from stream callbacks, block cancellation on I/O or let exceptions cross the C ABI. Destroy mpv, bridge, libtorrent session and private cache directory in that order.

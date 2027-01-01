@@ -1,3 +1,4 @@
+#include "cache.hpp"
 #include "paths.hpp"
 #include "torrent.hpp"
 

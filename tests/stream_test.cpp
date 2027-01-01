@@ -1,4 +1,5 @@
 #include "paths.hpp"
+#include "status.hpp"
 #include "stream.hpp"
 #include "swarm.hpp"
 
@@ -73,6 +74,25 @@ TEST_F(Swarm, DownloadsActiveVideoBeyondReadAheadWithoutPlayerReads) {
     stream.release_window();
     for (const auto priority : handle.get_piece_priorities())
         EXPECT_EQ(priority, lt::dont_download);
+}
+
+TEST_F(Swarm, ReportsOnlyVerifiedBytesOfTheCurrentVideo) {
+    const auto input = parse_source(source);
+    const auto file = playlist(videos(*input.ti)).front();
+    lt::torrent_status status;
+    status.pieces.resize(input.ti->num_pieces(), false);
+    status.pieces.set_bit(lt::piece_index_t{400});
+    const auto empty = download_progress(*input.ti, file, status);
+    EXPECT_TRUE(empty.starts_with("Downloaded: 0.0 / 6.0 MiB"));
+    EXPECT_EQ(empty.find("█"), std::string::npos);
+    status.pieces.set_bit(lt::piece_index_t{0});
+    EXPECT_NE(download_progress(*input.ti, file, status).find("▒"), std::string::npos);
+    status.pieces.set_all();
+    const auto full = download_progress(*input.ti, file, status);
+    EXPECT_TRUE(full.starts_with("Downloaded: 6.0 / 6.0 MiB"));
+    EXPECT_NE(full.find("█"), std::string::npos);
+    EXPECT_EQ(full.find("·"), std::string::npos);
+    EXPECT_EQ(buffering_reason({}, status, -1), "Waiting for peers…");
 }
 
 TEST_F(Swarm, ResolvesMagnetAndReadsFromSeed) {

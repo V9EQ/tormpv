@@ -19,7 +19,7 @@ class Stream {
     Stream(libtorrent::session& session, libtorrent::torrent_handle handle, const Video& video);
     std::int64_t size() const { return size_; }
     std::int64_t seek(std::int64_t offset);
-    std::int64_t read(std::span<char> out);
+    std::int64_t read(std::span<char> out, std::atomic<int>* waiting = nullptr);
     void cancel() { cancelled_ = true; }
     void release_window();
     void set_bitrate(double bits_per_second);

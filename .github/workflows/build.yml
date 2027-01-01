@@ -94,6 +94,22 @@ jobs:
         run: |
           Expand-Archive (Get-Item dist/*.zip).FullName unpacked
           $exe = (Get-Item unpacked/*/bin/tormpv.exe).FullName
+          $version = (Get-Item $exe).VersionInfo.ProductVersion
+          if (!$version -or (& $exe --version) -ne "tormpv $version") { throw 'Missing EXE version' }
+          $script = Join-Path (Split-Path $exe) 'associations.ps1'
+          $classes = 'HKEY_CURRENT_USER\Software\Classes'
+          try {
+            & $script
+            foreach ($type in @('Torrent', 'Magnet')) {
+              $key = "$classes\tormpv.$type\shell\open\command"
+              if ([Microsoft.Win32.Registry]::GetValue($key, '', '') -ne "`"$exe`" -- `"%1`"") {
+                throw "Invalid $type association"
+              }
+            }
+          } finally {
+            & $script -Unregister
+          }
+          if (Test-Path 'HKCU:\Software\Classes\tormpv.Magnet') { throw 'Unregistration failed' }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           & $exe --headless 'build/Série 02 - 日本語.mp4'
           if ($LASTEXITCODE -ne 0) { exit 1 }

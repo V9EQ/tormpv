@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(tormpv VERSION 0.2.0 LANGUAGES CXX)
+project(tormpv VERSION 0.2.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,15 +29,17 @@ endif()
 find_path(BOOST_INCLUDE_DIR boost/config.hpp REQUIRED)
 
 if(MSVC)
-    add_compile_options(/W4 /utf-8)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/utf-8>")
 else()
-    add_compile_options(-Wall -Wextra -Wpedantic)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
 endif()
 if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-add_library(tormpv_core STATIC src/paths.cpp src/torrent.cpp src/stream.cpp src/bridge.cpp src/player.cpp)
+add_library(tormpv_core STATIC
+    src/paths.cpp src/cache.cpp src/network.cpp src/torrent.cpp src/stream.cpp
+    src/bridge.cpp src/player.cpp src/status.cpp)
 target_include_directories(tormpv_core PUBLIC src)
 target_include_directories(tormpv_core SYSTEM PUBLIC "${BOOST_INCLUDE_DIR}")
 target_link_libraries(tormpv_core PUBLIC LibtorrentRasterbar::torrent-rasterbar PRIVATE Mpv::Client)
@@ -45,8 +47,15 @@ target_link_libraries(tormpv_core PUBLIC LibtorrentRasterbar::torrent-rasterbar 
 add_executable(tormpv src/main.cpp)
 target_link_libraries(tormpv PRIVATE tormpv_core)
 target_compile_definitions(tormpv PRIVATE TORMPV_VERSION="${PROJECT_VERSION}")
-if(MINGW)
-    target_link_options(tormpv PRIVATE -municode)
+if(WIN32)
+    enable_language(RC)
+    configure_file(packaging/tormpv.rc.in tormpv.rc @ONLY)
+    target_sources(tormpv PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tormpv.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/tormpv.rc" PROPERTIES
+        OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/icons/tormpv.ico")
+    if(MINGW)
+        target_link_options(tormpv PRIVATE -municode)
+    endif()
 endif()
 
 include(cmake/Install.cmake)
@@ -66,7 +75,8 @@ if(BUILD_TESTING)
                 -i testsrc2=size=320x180:rate=24:duration=${duration} -c:v mpeg4 -q:v 4 -threads 1 "${FIXTURE}"
         VERBATIM)
     add_executable(tormpv_tests
-        tests/torrent_test.cpp tests/stream_test.cpp tests/player_test.cpp tests/swarm.cpp
+        tests/cache_test.cpp tests/network_test.cpp tests/torrent_test.cpp
+        tests/stream_test.cpp tests/player_test.cpp tests/swarm.cpp
         "${FIXTURE}")
     target_compile_definitions(tormpv_tests PRIVATE FIXTURE_PATH="${FIXTURE}")
     target_link_libraries(tormpv_tests PRIVATE tormpv_core GTest::gtest_main)
@@ -100,6 +110,15 @@ if(BUILD_TESTING)
     set_tests_properties(Cli.LocalVideo Cli.UnicodeVideo PROPERTIES TIMEOUT 20)
     add_test(NAME Cli.HeadlessRequiresSource COMMAND tormpv --headless)
     set_tests_properties(Cli.HeadlessRequiresSource PROPERTIES WILL_FAIL TRUE TIMEOUT 5)
+    add_test(NAME Cli.MissingCacheDir COMMAND tormpv --cache-dir)
+    set_tests_properties(Cli.MissingCacheDir PROPERTIES
+        PASS_REGULAR_EXPRESSION "expected one --cache-dir PATH" TIMEOUT 5)
+    add_test(NAME Cli.CacheDirRequiresTorrent COMMAND tormpv --cache-dir cache "${FIXTURE}")
+    set_tests_properties(Cli.CacheDirRequiresTorrent PROPERTIES
+        PASS_REGULAR_EXPRESSION "--cache-dir requires torrent playback" TIMEOUT 5)
+    add_test(NAME Cli.InvalidUploadLimit COMMAND tormpv --upload-limit 999999M bad.torrent)
+    set_tests_properties(Cli.InvalidUploadLimit PROPERTIES
+        PASS_REGULAR_EXPRESSION "expected --upload-limit" TIMEOUT 5)
     add_test(NAME Cli.InvalidIndex COMMAND tormpv --file 1x bad.torrent)
     set_tests_properties(Cli.InvalidIndex PROPERTIES
         PASS_REGULAR_EXPRESSION "expected a nonnegative file index" TIMEOUT 5)

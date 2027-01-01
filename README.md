@@ -22,20 +22,27 @@ tormpv --list series.torrent     # List video indexes offline
 tormpv --file 3 series.torrent   # Play only index 3, not the third row
 tormpv series.torrent            # Play all videos in natural path order
 tormpv 'magnet:?xt=urn:btih:...' # Replace with the complete quoted link
+tormpv --cache-dir /mnt/storage/tormpv movie.torrent
+tormpv --interface wg0 --upload-limit 2M movie.torrent
 ```
 
-**Privacy:** peers see your IP address and may download pieces from you. Use trusted sources you can legally share. Magnets need peers even for `--list`. Missing pieces can stall playback indefinitely.
+**Privacy:** peers see your IP address and may download pieces from you. Use trusted sources you can legally share. Magnets need peers even for `--list`. `--interface` binds libtorrent to a Linux device, Windows adapter GUID in braces or local IP. It is not a VPN kill switch: DNS and routing remain OS-controlled. `--upload-limit` takes bytes/s, `K` (KiB/s), `M` (MiB/s) or `0` (unlimited). Downloads are not rate-limited.
 
-- `Space` pauses, `←` / `→` seek and reprioritize downloads, `t` shows peers and buffer, `f` toggles fullscreen.
+- `Space` pauses, `←` / `→` seek and reprioritize downloads, `f` toggles fullscreen.
+- `t` shows peers, rates, buffered seconds and verified file regions (`█` complete, `▒` partial, `·` missing). This map follows file bytes. The line on mpv's seekbar follows cached playback time.
 - `F8` shows the playlist, `g` then `p` selects an episode, `<` / `>` switch episodes.
 - `q` quits. Reopen to resume via mpv's `watch_later`. `--no-resume` ignores saved positions without updating them.
 
-**Bandwidth and disk use:** tormpv prioritizes playback and seeks, then uses available bandwidth for the rest of the active video. There is no app-imposed speed limit. Even while paused, the whole video can download. Pieces stay on disk until normal exit. `--headless` (no window, sound or resume) can download the entire playlist. After a crash, remove only `session-*` folders of stopped sessions. DHT bootstrap addresses and shader caches may persist.
+**Disk use:** the current video can download in full even while paused. `--headless` decodes without a window, sound or resume and can download the entire playlist. Before each video, tormpv checks that its missing pieces fit with 256 MiB to spare. It checks free space during playback and stops on low space or write failure. This is a safety margin, not a disk reservation.
+
+`--cache-dir` moves temporary torrent data only. Sessions are removed on exit. After a crash, the next torrent launch in the same cache reclaims marked, unlocked sessions. Older unmarked folders are left alone. DHT and shader caches may persist.
 
 | Platform | Cache | Playback state |
 | --- | --- | --- |
 | Linux | `~/.cache/tormpv` | `~/.local/state/tormpv` (both respect XDG overrides) |
 | Windows | `%LOCALAPPDATA%\tormpv\Cache` | `%LOCALAPPDATA%\tormpv\State` |
+
+**Optional Windows integration:** from the extracted folder run ` .\bin\associations.ps1 ` in PowerShell, then choose tormpv for `.torrent` or `magnet` in **Settings → Apps → Default apps**. Run ` .\bin\associations.ps1 -Unregister ` before moving or deleting the folder. Registration is per-user and does not change defaults.
 
 ## Build from source
 

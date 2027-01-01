@@ -1,3 +1,4 @@
+#include "cache.hpp"
 #include "paths.hpp"
 #include "player.hpp"
 #include "swarm.hpp"
@@ -115,6 +116,24 @@ void Swarm::check_late_seed(bool magnet) {
 
 TEST_F(Swarm, ContinuesAfterLateMetadata) { check_late_seed(true); }
 TEST_F(Swarm, ContinuesAfterLatePiece) { check_late_seed(false); }
+
+TEST_F(Swarm, StopsInsteadOfWaitingForeverAfterADiskWriteFailure) {
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    Options options{.source = source, .file = 1, .headless = true};
+    auto playback = std::async(std::launch::async, [&] { play(options, &client, handle); });
+    EXPECT_EQ(playback.wait_for(milliseconds{300}), std::future_status::timeout);
+    // Simulate libtorrent's persistent state after a disk-full or permission error.
+    handle.set_flags(lt::torrent_flags::upload_mode);
+    if (playback.wait_for(seconds{4}) != std::future_status::ready) {
+        interrupted = 1;
+        playback.wait();
+        interrupted = 0;
+        FAIL() << "Write failure did not stop the player";
+    }
+    EXPECT_THROW(playback.get(), CacheError);
+}
 
 TEST_F(Swarm, ShutsDownLibmpvDuringBuffering) {
     auto input = parse_source(source);

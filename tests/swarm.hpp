@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cache.hpp"
 #include "torrent.hpp"
 
 #include <gtest/gtest.h>

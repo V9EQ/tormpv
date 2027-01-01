@@ -1,4 +1,6 @@
 #include "stream.hpp"
+#include "cache.hpp"
+#include "paths.hpp"
 #include "torrent.hpp"
 
 #include <libtorrent/alert.hpp>
@@ -7,6 +9,7 @@
 #include <libtorrent/error_code.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
+#include <libtorrent/torrent_status.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -28,6 +31,18 @@ Stream::Stream(lt::session& session, lt::torrent_handle handle, const Video& vid
         throw std::invalid_argument("video does not match torrent metadata");
     const int first = int(info_->map_file(file_, 0, 1).piece);
     last_ = int(info_->map_file(file_, size_ - 1, 1).piece);
+    // Count missing boundary pieces too, but never charge for cached pieces twice.
+    const auto status =
+        handle_.status(lt::torrent_handle::query_save_path | lt::torrent_handle::query_pieces);
+    std::uintmax_t remaining = 0;
+    for (int i = first; i <= last_ && !status.is_seeding; ++i) {
+        const lt::piece_index_t piece{i};
+        if (i >= status.pieces.size() || !status.pieces[piece])
+            remaining += info_->piece_size(piece);
+    }
+    if (remaining)
+        check_cache_space(native_path(status.save_path), remaining);
+
     // Keep downloading while mpv is idle. Use one piece mask rather than async
     // file-priority changes that can overwrite the urgent piece priorities.
     std::vector<lt::download_priority_t> priorities(info_->num_pieces(), lt::dont_download);
@@ -105,6 +120,9 @@ bool Stream::load_piece(int index) {
             continue;
         session_.pop_alerts(&alerts);
         for (auto* alert : alerts) {
+            if (auto* error = lt::alert_cast<lt::file_error_alert>(alert);
+                error && error->handle == handle_)
+                throw CacheError("Torrent cache I/O failed: " + error->error.message());
             if (auto* error = lt::alert_cast<lt::torrent_error_alert>(alert))
                 throw std::runtime_error(error->error.message());
             auto* piece = lt::alert_cast<lt::read_piece_alert>(alert);
@@ -140,7 +158,7 @@ std::int64_t Stream::seek(std::int64_t offset) {
     return position_;
 }
 
-std::int64_t Stream::read(std::span<char> out) {
+std::int64_t Stream::read(std::span<char> out, std::atomic<int>* waiting) {
     if (cancelled_)
         return -1;
     if (position_ == size() || out.empty())
@@ -148,8 +166,15 @@ std::int64_t Stream::read(std::span<char> out) {
     // Map one byte: peer_request describes a block, not the full mpv read buffer.
     const auto request = info_->map_file(file_, position_, 1);
     const int index = int(request.piece);
-    if (index != current_ && !load_piece(index))
-        return -1;
+    if (index != current_) {
+        if (waiting)
+            *waiting = index;
+        const bool loaded = load_piece(index);
+        if (waiting)
+            *waiting = -1;
+        if (!loaded)
+            return -1;
+    }
     // Never expose a neighbouring file that shares the first or last torrent piece.
     const auto skip = request.start;
     if (skip < 0 || skip >= data_size_)

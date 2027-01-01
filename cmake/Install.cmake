@@ -3,6 +3,7 @@ install(FILES LICENSE README.md DESTINATION share/doc/tormpv)
 install(FILES icons/tormpv.svg DESTINATION share/doc/tormpv/icons)
 
 if(WIN32)
+    install(FILES packaging/associations.ps1 DESTINATION bin)
     # Normalize mixed Win32/CMake separators before filtering system DLLs.
     if(POLICY CMP0207)
         cmake_policy(SET CMP0207 NEW)

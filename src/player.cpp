@@ -1,6 +1,8 @@
 #include "player.hpp"
 #include "bridge.hpp"
+#include "cache.hpp"
 #include "paths.hpp"
+#include "status.hpp"
 #include "torrent.hpp"
 
 #include <libtorrent/session.hpp>
@@ -85,6 +87,8 @@ Player create_player(const Options& options, bool torrent) {
         option("input-default-bindings", "yes");
         option("input-vo-keyboard", "yes");
         option("osc", "yes");
+        if (torrent)
+            option("script-opts", "osc-seekrangestyle=line,osc-seekrangeseparate=yes");
         option("hwdec", "auto-safe");
         option("force-window", "immediate");
     }
@@ -113,14 +117,8 @@ double number(mpv_handle* player, const char* property) {
     return value;
 }
 
-std::string stats(const lt::torrent_status& status, double buffer) {
-    return std::format("↓ {:.1f} MiB/s   ↑ {:.1f} MiB/s   {} peers ({} seeds)   {:.1f}s buffered",
-                       status.download_payload_rate / 1048576.0,
-                       status.upload_payload_rate / 1048576.0, status.num_peers, status.num_seeds,
-                       buffer);
-}
-
-bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player) {
+bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player, const lt::session& session,
+                   const NetworkOptions& network) {
     auto update = Clock::now();
     while (!interrupted) {
         const auto status = handle.status({});
@@ -129,6 +127,7 @@ bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player) {
         if (status.has_metadata)
             return true;
         if (Clock::now() >= update) {
+            check_interface(session, network);
             const auto message = std::format("Waiting for metadata · {} peers", status.num_peers);
             if (player)
                 show(player, message);
@@ -143,20 +142,24 @@ bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player) {
     }
     return false;
 }
-} // namespace
 
-void play(const Options& options, lt::session* session, const lt::torrent_handle& handle) {
-    auto start = Clock::now();
+struct Playback {
     // Destruction order matters: mpv closes its streams before the bridge goes away.
     std::optional<Bridge> bridge;
-    Player player(nullptr, mpv_terminate_destroy);
+    Player player{nullptr, mpv_terminate_destroy};
+    void run(const Options& options, lt::session* session, const lt::torrent_handle& handle);
+};
+
+void Playback::run(const Options& options, lt::session* session, const lt::torrent_handle& handle) {
+    auto start = Clock::now();
+    std::shared_ptr<const lt::torrent_info> info;
     if (session) {
         // Magnet metadata can take time. Give the user a cancellable window while waiting.
         if (!options.list && !handle.status({}).has_metadata)
             player = create_player(options, true);
-        if (!wait_metadata(handle, player.get()))
+        if (!wait_metadata(handle, player.get(), *session, options.network))
             return;
-        const auto info = handle.torrent_file();
+        info = handle.torrent_file();
         if (options.list)
             return list_videos(*info);
         bridge.emplace(*session, handle, *info, options.file);
@@ -178,11 +181,12 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
     }
     bool started = false;
     bool show_stats = false;
+    int previous_wait = -1;
     auto update = Clock::now();
     while (!interrupted) {
         auto* event = mpv_wait_event(mpv, 0.1);
-        if (bridge && bridge->failed())
-            throw std::runtime_error("torrent read failed");
+        if (bridge)
+            bridge->check_error();
         switch (event->event_id) {
         case MPV_EVENT_SHUTDOWN:
             return;
@@ -204,6 +208,7 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
                 throw std::runtime_error("end of file before playback started");
             // mpv advances the playlist itself. idle=once shuts down after its last entry.
             started = false;
+            previous_wait = -1;
             start = Clock::now();
             update = start;
             continue;
@@ -230,20 +235,57 @@ void play(const Options& options, lt::session* session, const lt::torrent_handle
             break;
         }
         if (bridge && Clock::now() >= update) {
-            const auto status = handle.status({});
-            if (status.errc)
-                throw std::runtime_error(status.errc.message());
+            check_interface(*session, options.network);
+            auto flags = lt::torrent_handle::query_save_path;
+            if (show_stats)
+                flags |= lt::torrent_handle::query_pieces;
+            const auto status = handle.status(flags);
+            check_storage(status);
             if (started)
                 bridge->set_bitrate(number(mpv, "video-bitrate") + number(mpv, "audio-bitrate"));
-            if (!started || show_stats) {
-                const auto line = stats(status, number(mpv, "demuxer-cache-duration"));
+            const int waiting = bridge->waiting_piece();
+            int paused_for_cache = 0;
+            if (waiting >= 0 && started)
+                mpv_get_property(mpv, "paused-for-cache", MPV_FORMAT_FLAG, &paused_for_cache);
+            const bool stalled = waiting >= 0 && previous_wait == waiting &&
+                                 (!started || paused_for_cache || show_stats);
+            previous_wait = waiting;
+            if (!started || show_stats || stalled) {
+                auto line = playback_stats(status, number(mpv, "demuxer-cache-duration"));
+                if (!started || stalled)
+                    line = buffering_reason(handle, status, stalled ? waiting : -1) + '\n' + line;
+                if (const auto* video = bridge->active_video(); show_stats && video)
+                    line += '\n' + download_progress(*info, *video, status);
                 if (!options.headless)
-                    show(mpv, started ? line : "Buffering…\n" + line);
+                    show(mpv, line);
                 else
                     std::cerr << line << '\n';
             }
             update = Clock::now() + seconds{1};
         }
+    }
+}
+} // namespace
+
+void play(const Options& options, lt::session* session, const lt::torrent_handle& handle) {
+    Playback playback;
+    try {
+        playback.run(options, session, handle);
+    } catch (const CacheError& error) {
+        handle.pause();
+        if (!options.headless && !interrupted) {
+            if (!playback.player)
+                playback.player = create_player(options, true);
+            auto* mpv = playback.player.get();
+            const char* command[] = {"show-text", error.what(), "4000", nullptr};
+            mpv_command_async(mpv, 0, command);
+            const auto until = Clock::now() + seconds{4};
+            while (!interrupted && Clock::now() < until) {
+                if (mpv_wait_event(mpv, 0.1)->event_id == MPV_EVENT_SHUTDOWN)
+                    break;
+            }
+        }
+        throw;
     }
 }
 } // namespace tormpv
