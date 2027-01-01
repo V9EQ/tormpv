@@ -1,0 +1,113 @@
+#include "bridge.hpp"
+#include "paths.hpp"
+#include "torrent.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <exception>
+#include <format>
+#include <sstream>
+#include <string_view>
+#include <utility>
+
+namespace tormpv {
+namespace lt = libtorrent;
+
+Bridge::Bridge(lt::session& session, lt::torrent_handle handle, const lt::torrent_info& info,
+               std::optional<int> index)
+    : session_(session), handle_(std::move(handle)) {
+    const auto hashes = info.info_hashes();
+    std::ostringstream id;
+    if (hashes.has_v2())
+        id << hashes.v2;
+    else
+        id << hashes.v1;
+    auto files = playlist(videos(info), index);
+    tracks_.reserve(files.size());
+    for (auto& file : files) {
+        // mpv keys watch_later by URI. Magnets and torrent files share this identity.
+        auto uri = std::format("tormpv://{}/{}/{}", id.view(), file.index,
+                               utf8_path(native_path(file.path).filename()));
+        tracks_.push_back({std::move(uri), std::move(file)});
+    }
+    // Overlap startup with downloading only when mpv cannot resume a different entry.
+    if (tracks_.size() == 1)
+        stream_.emplace(session_, handle_, tracks_.front().video);
+}
+
+int Bridge::load(mpv_handle* player) {
+    const int result = mpv_stream_cb_add_ro(player, "tormpv", this, open);
+    if (result < 0)
+        return result;
+    if (tracks_.size() == 1) {
+        const char* command[] = {"loadfile", tracks_.front().uri.c_str(), nullptr};
+        return mpv_command(player, command);
+    }
+    // mpv scans this playlist for watch_later entries before opening any stream.
+    // videos() strips CR/LF and open() accepts only URIs from this torrent.
+    std::string list = "memory://#EXTM3U\n";
+    for (const auto& track : tracks_)
+        list += track.uri + '\n';
+    const char* command[] = {"loadlist", list.c_str(), nullptr};
+    return mpv_command(player, command);
+}
+
+// These callbacks run on libmpv threads. Never call back into mpv from here.
+int Bridge::open(void* data, char* uri, mpv_stream_cb_info* info) noexcept {
+    auto& self = *static_cast<Bridge*>(data);
+    const auto track = std::ranges::find(self.tracks_, std::string_view(uri), &Track::uri);
+    if (track == self.tracks_.end() || self.active_.test_and_set())
+        return MPV_ERROR_LOADING_FAILED;
+    try {
+        if (!self.stream_)
+            self.stream_.emplace(self.session_, self.handle_, track->video);
+        std::fprintf(stderr, "Streaming: %s\n", track->video.path.c_str());
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "tormpv: %s\n", error.what());
+        self.active_.clear();
+        return MPV_ERROR_LOADING_FAILED;
+    } catch (...) {
+        self.active_.clear();
+        return MPV_ERROR_LOADING_FAILED;
+    }
+    info->cookie = data;
+    info->read_fn = read;
+    info->seek_fn = [](void* ptr, std::int64_t offset) noexcept {
+        return static_cast<Bridge*>(ptr)->stream_->seek(offset);
+    };
+    info->size_fn = [](void* ptr) noexcept { return static_cast<Bridge*>(ptr)->stream_->size(); };
+    info->cancel_fn = [](void* ptr) noexcept { static_cast<Bridge*>(ptr)->stream_->cancel(); };
+    info->close_fn = [](void* ptr) noexcept { static_cast<Bridge*>(ptr)->close(); };
+    return 0;
+}
+
+std::int64_t Bridge::read(void* data, char* out, std::uint64_t length) noexcept {
+    auto& self = *static_cast<Bridge*>(data);
+    try {
+        if (const auto rate = self.bitrate_.exchange(0); rate > 0)
+            self.stream_->set_bitrate(rate);
+        return self.stream_->read({out, length});
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "tormpv: %s\n", error.what());
+    } catch (...) {
+        std::fprintf(stderr, "tormpv: unexpected stream error\n");
+    }
+    self.failed_ = true;
+    return -1;
+}
+
+void Bridge::close() noexcept {
+    try {
+        stream_->release_window();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "tormpv: %s\n", error.what());
+        failed_ = true;
+    } catch (...) {
+        failed_ = true;
+    }
+    stream_.reset();
+    bitrate_ = 0;
+    active_.clear();
+}
+
+} // namespace tormpv
