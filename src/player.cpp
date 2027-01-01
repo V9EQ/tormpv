@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -61,11 +62,15 @@ Player create_player(const Options& options, bool torrent) {
         if (result != MPV_ERROR_OPTION_NOT_FOUND)
             check(result, key);
     };
-    // Keep all paths separate even for mpv commands invoked via key bindings.
+    // mpv creates parent directories by splitting on '/' even on Windows.
+    auto directory = [&](const char* key, const std::filesystem::path& path) {
+        const auto utf8 = path.generic_u8string();
+        option(key, std::string(utf8.begin(), utf8.end()).c_str());
+    };
     option("config", "no");
-    option("config-dir", utf8_path(app_path(Directory::Config)).c_str());
-    option("watch-later-dir", utf8_path(app_path(Directory::State) / "watch_later").c_str());
-    option("gpu-shader-cache-dir", utf8_path(app_path(Directory::Cache) / "shaders").c_str());
+    directory("config-dir", app_path(Directory::Config));
+    directory("watch-later-dir", app_path(Directory::State) / "watch_later");
+    directory("gpu-shader-cache-dir", app_path(Directory::Cache) / "shaders");
     option("load-scripts", "no");
     const bool resume = options.resume && !options.headless && !options.source.empty();
     option("resume-playback", resume ? "yes" : "no");
