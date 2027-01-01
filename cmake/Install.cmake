@@ -3,11 +3,15 @@ install(FILES LICENSE README.md DESTINATION share/doc/tormpv)
 install(DIRECTORY docs/ DESTINATION share/doc/tormpv/docs)
 
 if(WIN32)
+    # Normalize mixed Win32/CMake separators before filtering system DLLs.
+    if(POLICY CMP0207)
+        cmake_policy(SET CMP0207 NEW)
+    endif()
     # Resolve the entire MinGW DLL closure, never copying Windows system libraries.
     get_filename_component(toolchain_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
     install(RUNTIME_DEPENDENCY_SET player_runtime
         PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
-        POST_EXCLUDE_REGEXES "[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Tt][Ee][Mm]32/"
+        POST_EXCLUDE_REGEXES "[Ww][Ii][Nn][Dd][Oo][Ww][Ss][\\\\/][Ss][Yy][Ss][Tt][Ee][Mm]32[\\\\/]"
         DIRECTORIES "${toolchain_bin}"
         RUNTIME DESTINATION bin)
     set(CPACK_GENERATOR ZIP)

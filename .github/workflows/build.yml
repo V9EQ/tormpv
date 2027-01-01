@@ -75,14 +75,19 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTORMPV_TEST_GUI=ON
           cmake --build build --parallel 2
           cpack --config build/CPackConfig.cmake -B dist
-          ctest --test-dir build --parallel 2 --output-on-failure
+      - name: Run native Windows tests
+        if: ${{ !cancelled() && hashFiles('build/tormpv_tests.exe') != '' }}
+        shell: msys2 {0}
+        run: ctest --test-dir build --parallel 2 --output-on-failure
       - name: Diagnose Windows test failures
         if: failure() && hashFiles('build/tormpv_tests.exe') != ''
         shell: msys2 {0}
         run: |
           pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-gdb
           gdb --batch -ex run -ex 'thread apply all bt' --args build/tormpv_tests.exe --gtest_filter=Swarm.ContinuesAfterLatePiece
+          ctest --test-dir build -R 'Swarm\.(PlaysBoth|Continues|Decodes)' --repeat until-fail:4 --output-on-failure
       - name: Decode using only packaged DLLs and Windows
+        if: ${{ !cancelled() && hashFiles('dist/*.zip') != '' }}
         shell: pwsh
         run: |
           Expand-Archive (Get-Item dist/*.zip).FullName unpacked
