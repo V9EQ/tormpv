@@ -1,52 +1,44 @@
 # Working on tormpv
 
-Scope: the entire repository. See [README.md](README.md) for user-facing behavior and dependencies. Use English only for all documentation, identifiers, code comments, CLI messages, and commits. Keep the README self-contained for setup and first playback. Put detailed guides in `docs/`.
+Applies to the entire repository. Use English for documentation, code, comments, CLI messages and commits. Keep [README.md](README.md) self-contained for setup and first playback. Update `--help` and README examples together when CLI behavior changes.
 
-## Boundaries
+## Workspace and safety
 
-- tormpv is a standalone application targeting Linux, Windows and macOS. Do not patch or replace mpv, install scripts in its directories, import user settings, or change default applications. The desktop entry offers a magnet and torrent file handler; selecting a default is a separate user action.
-- Do not install packages globally, run a privileged install, publish changes or interact with public torrents as part of routine development. Use the loopback fixtures below.
-- Never commit downloaded media, real magnet links, tracker credentials, session state, IDE files, local headers or build outputs. Keep temporary work in an ignored `build-*` directory.
+- **Use one ignored `build/` tree.** Inspect and reuse the existing profile first. Never create top-level `build-*` directories or a new profile per task, branch or run. Use `build/dev` by default; separate incompatible toolchains or configurations only when necessary. Keep logs, fixtures, archives and staging inside `build/`. Remove temporary outputs you created after verification. Never delete someone else's build or cache without approval.
+- Do not install packages globally, run privileged installs, publish changes or use public torrents. Never commit media, real magnets, tracker credentials, session state, IDE files, local headers or build products.
+- Keep the app standalone. Never modify mpv, load user settings, install scripts into mpv or change desktop defaults.
 
-## Build and verify
-
-Run from the repository root. Use a separate directory for each generator, toolchain and build type.
+## Verify from the repository root
 
 ```sh
-cmake -S . -B build-dev -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
-cmake --build build-dev --parallel 3
-ctest --test-dir build-dev --parallel 3 --output-on-failure
-clang-format --dry-run --Werror src/*.cpp src/*.hpp tests/*.cpp
+cmake -S . -B build/dev -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+cmake --build build/dev --parallel 3
+ctest --test-dir build/dev --parallel 3 --output-on-failure
+clang-format --dry-run --Werror src/*.cpp src/*.hpp src/*.mm tests/*.cpp tests/*.hpp
 git diff --check
 ```
 
-For a nonstandard Boost installation, configure with `-DBOOST_INCLUDE_DIR=/path/to/include`.
-
-For changes to callback ownership, buffer arithmetic or cancellation, repeat the tests with sanitizers:
+Use `-DBOOST_INCLUDE_DIR=/path/to/include` for nonstandard Boost headers. For callback ownership, buffer arithmetic or cancellation changes, repeat on Linux with sanitizers:
 
 ```sh
-cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'
-cmake --build build-asan --parallel 2
+cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer'
+cmake --build build/asan --parallel 2
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  ctest --test-dir build-asan --parallel 2 --output-on-failure
+  ctest --test-dir build/asan --parallel 2 --output-on-failure
 ```
 
-For display tests configure with `-DTORMPV_TEST_GUI=ON` and run CTest on a test display. The Windows build uses the MSYS2 CLANG64 toolchain and matching libraries. Verify the unpacked ZIP with only Windows directories on `PATH`. `--headless` tests decoding, not window creation or hardware acceleration. Never claim public swarm performance based on loopback timings.
+- `tests/torrent_test.cpp`: offline selection, paths and cache. `tests/stream_test.cpp`: boundaries, seeks and cancellation. `tests/player_test.cpp`: libmpv playback and resume. Keep the shared `tests/swarm.*` peers on loopback, DHT/LSD/UPnP/NAT-PMP off, no trackers or web seeds. Use generated data, bounded waits and cold pieces distinct from the prefetched tail. Keep `Swarm.*` discoverable by Windows CI.
+- Use `-DTORMPV_TEST_LONG_STALL=ON` for 92-second late-seed checks or `-DTORMPV_TEST_GUI=ON` on a test display. Reset optional flags to `OFF` after use. Headless decoding does not test windows or hardware acceleration. Loopback timings do not predict public swarm performance.
+- Build Windows in MSYS2 CLANG64 only. Test the unpacked ZIP with only Windows directories on `PATH`. Report which platforms and checks actually ran.
 
-## Code map and invariants
+## Design constraints
 
-- `packaging/tormpv.desktop`: start `tormpv` directly, passing a magnet URI or local torrent file as one argument after `--`. With no source, open an idle window without a file picker or torrent session. `tests/desktop_handler.sh` exercises GIO with a stub executable, not a real swarm.
-- `src/main.cpp`: parse CLI arguments and own the cache and session. `--list` on a local `.torrent` must not open a network session. Ordinary media must bypass libtorrent.
-- `src/torrent.*`: source parsing, natural playlist order, file selection, storage and DHT endpoints. Keep original torrent indexes for `--file`. Treat metadata as untrusted. Never construct disk reads from torrent paths. Store only bootstrap endpoints across sessions, not torrent history or session settings.
-- `src/stream.*`: map file-relative reads into torrent pieces. Keep file and byte offsets 64-bit. Never read outside the video, even when a boundary piece includes adjacent files. Only return verified buffers; a missing piece is not EOF. Keep the active window bounded and remove stale priorities after seeks.
-- `src/player.*`: own libmpv, handle events and implement the C callback bridge. Use mpv's `watch_later` and playlist selection for resume, with stable torrent URIs and isolated state. Do not implement a second position store. Never call mpv from stream callbacks or let exceptions cross the C ABI. Exactly one reader consumes session alerts. Release the active priority window when a track closes, before opening the next one. Cancellation must not wait on I/O. Destroy mpv before the bridge, the bridge before libtorrent, and libtorrent before deleting its private session directory.
-- `tests/torrent_test.cpp`: GoogleTest integration tests. Keep both peers on loopback, disable DHT, LSD, UPnP and NAT-PMP, and do not add external trackers or web seeds. Use bounded waits and generated data. A new seek test must distinguish a cold piece from the already-prefetched tail.
+Use C++20, RAII and explicit ownership. Prefer documented libmpv, libtorrent and platform features. Test native support first. If insufficient, explain the gap and trade-offs and agree on the smallest extension with the user before implementing it. No duplicate state formats, extra services, blocking network calls on the player event loop or unbounded queues.
 
-## Change discipline
+- `src/main.cpp`: ordinary media bypasses libtorrent. Local `--list` stays offline. `packaging/tormpv.desktop` passes one source after `--`; without one, open an idle window without a picker or torrent session. Test GIO with the stub in `tests/desktop_handler.sh`.
+- `src/torrent.*`: keep original file indexes and natural playlist order. Treat metadata as untrusted. Never read from disk using torrent paths. Persist only DHT bootstrap endpoints, not torrent history or session settings.
+- `src/stream.*`: use libtorrent file mapping and verified buffers. Keep byte offsets 64-bit and reads inside the selected file. Missing pieces are not EOF. Bound the priority window and retire stale priorities after seeks and before switching tracks.
+- `src/player.*`: use stable torrent URIs, isolated mpv `watch_later` and native playlist selection. Only one reader consumes session alerts. Never call mpv from stream callbacks, block cancellation on I/O or let exceptions cross the C ABI. Destroy mpv, bridge, libtorrent session and private cache directory in that order.
 
-Use the built-in capabilities of libmpv, libtorrent and the platform first. Check the documented API and test it against the requirement before proposing custom code. Do not duplicate existing features, add workarounds or introduce parallel state formats. If a native solution falls short, explain the specific gap and trade-offs to the user and agree on the smallest necessary extension before implementing it.
-
-Use C++20, RAII, explicit ownership and the repository `.clang-format`. Prefer small focused changes. Avoid additional services, synchronous network operations on the player event loop and unbounded queues. Add a regression test for each behavioral fix. Update `--help` and README examples in the same change as CLI behavior.
-
-Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `type(scope): imperative summary`, lowercase English, no trailing period. Examples: `fix(stream): clamp reads at the selected file boundary`, `test(player): cover cancellation before playback`, `docs(readme): explain cache lifetime`. Keep each commit buildable. Stage only relevant files and inspect `git diff --cached --check` and `git status --short` before committing.
+Add a regression test per fix. Keep commits buildable and focused. Use lowercase English Conventional Commits (`fix(stream): clamp reads at the file boundary`), no trailing period. Stage only relevant files; check `git diff --cached --check` and `git status --short` before committing.

@@ -1,6 +1,6 @@
 install(TARGETS tormpv RUNTIME_DEPENDENCY_SET player_runtime RUNTIME DESTINATION bin)
 install(FILES LICENSE README.md DESTINATION share/doc/tormpv)
-install(DIRECTORY docs/ DESTINATION share/doc/tormpv/docs)
+install(FILES icons/tormpv.svg DESTINATION share/doc/tormpv/icons)
 
 if(WIN32)
     # Normalize mixed Win32/CMake separators before filtering system DLLs.
@@ -20,6 +20,10 @@ else()
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(TORMPV_BUNDLE_LINUX_RUNTIME "Package the Linux release runtime from the CI image" OFF)
+    if(TORMPV_BUNDLE_LINUX_RUNTIME)
+        include(cmake/LinuxRuntime.cmake)
+    endif()
     install(FILES packaging/tormpv.desktop DESTINATION share/applications)
     install(FILES icons/tormpv.svg DESTINATION share/icons/hicolor/scalable/apps)
     find_program(RSVG_CONVERT rsvg-convert)

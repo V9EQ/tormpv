@@ -15,9 +15,15 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-latest
+            image: ubuntu:24.04
+            package: true
+          - runner: ubuntu-latest
+            image: fedora:latest
+          - runner: ubuntu-latest
             image: archlinux:base-devel
           - runner: macos-latest
             image: ''
+            package: true
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image }}
     timeout-minutes: 25
@@ -25,8 +31,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install Arch packages
-        if: runner.os == 'Linux'
+      - name: Install release toolchain
+        if: matrix.image == 'ubuntu:24.04'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -q
+          apt-get install -y --no-install-recommends g++ cmake ninja-build pkg-config libboost-dev libtorrent-rasterbar-dev libmpv-dev libgtest-dev ffmpeg desktop-file-utils libglib2.0-bin librsvg2-bin patchelf
+      - name: Install RPM packages
+        if: matrix.image == 'fedora:latest'
+        run: dnf install -y --setopt=install_weak_deps=False gcc-c++ cmake ninja-build pkgconf-pkg-config boost-devel rb_libtorrent-devel mpv-devel gtest-devel ffmpeg-free desktop-file-utils glib2 librsvg2-tools diffutils
+      - name: Install rolling distribution packages
+        if: matrix.image == 'archlinux:base-devel'
         run: pacman -Syu --noconfirm --needed cmake ninja pkgconf boost libtorrent-rasterbar mpv gtest ffmpeg desktop-file-utils librsvg
       - name: Install Homebrew packages
         if: runner.os == 'macOS'
@@ -34,14 +50,26 @@ jobs:
       - name: Build, test and package
         shell: bash
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTORMPV_TEST_GUI=${{ runner.os == 'macOS' && 'ON' || 'OFF' }}
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DTORMPV_TEST_GUI=${{ runner.os == 'macOS' && 'ON' || 'OFF' }} \
+            -DTORMPV_BUNDLE_LINUX_RUNTIME=${{ matrix.image == 'ubuntu:24.04' && 'ON' || 'OFF' }}
           cmake --build build --parallel 2
           ctest --test-dir build --parallel 2 --output-on-failure
+      - name: Diagnose macOS video output failures
+        if: failure() && runner.os == 'macOS' && hashFiles('build/tormpv') != ''
+        run: |
+          mpv --no-config --gpu-context=help
+          lldb --batch -o run -k 'thread backtrace all' -- build/tormpv --no-resume build/fixture.mp4
+      - name: Verify release archive
+        if: matrix.package
+        shell: bash
+        run: |
           cpack --config build/CPackConfig.cmake -B dist
           mkdir unpacked
           tar -xzf dist/*.tar.gz -C unpacked
           unpacked/*/bin/tormpv --headless build/fixture.mp4
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: matrix.package
         with:
           name: ${{ runner.os }}-${{ runner.arch }}
           path: dist/*.tar.gz
