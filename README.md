@@ -14,7 +14,7 @@ cmake --install build-release --prefix "$HOME/.local"
 update-desktop-database "$HOME/.local/share/applications"
 ```
 
-Ensure `~/.local/bin` is on your `PATH`. Select **tormpv** when opening a magnet link in your browser or use **Open With** on a downloaded `.torrent`. Installation does not replace your default apps.
+Ensure `~/.local/bin` is on your `PATH`. Select **tormpv** when opening a magnet link in your browser or use **Open With** on a downloaded `.torrent`. See [desktop setup](docs/setup.md) to choose a default handler.
 
 ```sh
 tormpv movie.torrent

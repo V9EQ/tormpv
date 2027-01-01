@@ -2,7 +2,8 @@
 Type=Application
 Name=tormpv
 Comment=Stream videos from torrent files and magnet links
-Icon=video-x-generic
+Icon=tormpv
+StartupWMClass=tormpv
 Exec=tormpv -- %u
 TryExec=tormpv
 Terminal=false

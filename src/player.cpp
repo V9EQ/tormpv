@@ -81,6 +81,12 @@ Player create_player(bool headless, bool torrent) {
         option("ao", "null");
         option("untimed", "yes");
     } else {
+        // Backends are optional at libmpv build time. Set IDs only where available.
+        for (const char* key : {"wayland-app-id", "x11-name"}) {
+            const int result = mpv_set_option_string(player.get(), key, "tormpv");
+            if (result != MPV_ERROR_OPTION_NOT_FOUND)
+                check(result, key);
+        }
         option("input-default-bindings", "yes");
         option("input-vo-keyboard", "yes");
         option("osc", "yes");

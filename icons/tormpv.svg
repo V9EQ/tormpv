@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>tormpv</title>
+  <defs>
+    <linearGradient id="base" x1=".32" y1="0" x2=".68" y2="1">
+      <stop stop-color="#32204d"/>
+      <stop offset="1" stop-color="#181226"/>
+    </linearGradient>
+    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="28" y1="104" x2="100" y2="24">
+      <stop stop-color="#8444df"/>
+      <stop offset=".55" stop-color="#cd91ff"/>
+      <stop offset="1" stop-color="#7e75ff"/>
+    </linearGradient>
+    <linearGradient id="face" x1=".35" y1="0" x2=".65" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#d5d4f5"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="61" fill="url(#base)"/>
+  <g fill="none" stroke-width="13">
+    <path d="M61 113A49 49 0 1 1 113 61" stroke="url(#ring)"/>
+    <path d="M113 67A49 49 0 0 1 109.5 82" stroke="#7985ff"/>
+    <path d="M107 87A49 49 0 0 1 97 100" stroke="#649fff"/>
+    <path d="M92 104A49 49 0 0 1 81 110" stroke="#59c2fc"/>
+    <path d="M76 111.5A49 49 0 0 1 67 113" stroke="#61e2e1"/>
+  </g>
+  <circle cx="64" cy="64" r="33" fill="url(#face)"/>
+  <path d="M54 46q0-3 3-1.3l29 17.6q3 1.7 0 3.4L57 83.3Q54 85 54 82Z" fill="#382159"/>
+</svg>

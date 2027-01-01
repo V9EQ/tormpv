@@ -19,7 +19,7 @@ The test build generates the clip locally. No public torrent is required. You ca
 
 ## Browser and file manager
 
-A per-user installation places `tormpv` in `~/.local/bin` and `tormpv.desktop` in `~/.local/share/applications`. The desktop entry handles one source at a time. It does not add an empty launcher to the app menu. Check that your **desktop session** can find `tormpv` on its `PATH`.
+A per-user installation places the executable in `~/.local/bin`, `tormpv.desktop` in `~/.local/share/applications`, and the [SVG icon](../icons/tormpv.svg) in the `hicolor` theme. The desktop entry handles one source at a time. It does not add an empty launcher to the app menu. Check that your **desktop session** can find `tormpv` on its `PATH`.
 
 ```sh
 update-desktop-database "$HOME/.local/share/applications"
@@ -31,7 +31,7 @@ Choose **tormpv** in the browser's external application prompt or the file manag
 
 ### Optional: change the default
 
-The two associations are independent. Record the current desktop IDs before changing them:
+The two associations are independent. The installer does not write defaults, but a desktop may prefer a newly registered handler if no default was explicitly set. Record the current desktop IDs before installation:
 
 ```sh
 xdg-mime query default x-scheme-handler/magnet
@@ -52,7 +52,8 @@ To restore a previous default, repeat its command with the desktop ID you record
 Restore any previous defaults first. For a per-user installation under `~/.local`:
 
 ```sh
-rm -f "$HOME/.local/bin/tormpv" "$HOME/.local/share/applications/tormpv.desktop"
+rm -f "$HOME/.local/bin/tormpv" "$HOME/.local/share/applications/tormpv.desktop" \
+  "$HOME/.local/share/icons/hicolor/scalable/apps/tormpv.svg"
 update-desktop-database "$HOME/.local/share/applications"
 ```
 

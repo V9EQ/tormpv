@@ -26,6 +26,7 @@ target_compile_options(tormpv PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(tormpv PRIVATE TORMPV_VERSION="${PROJECT_VERSION}")
 install(TARGETS tormpv RUNTIME DESTINATION bin)
 install(FILES packaging/tormpv.desktop DESTINATION share/applications)
+install(FILES icons/tormpv.svg DESTINATION share/icons/hicolor/scalable/apps)
 
 include(CTest)
 if(BUILD_TESTING)
