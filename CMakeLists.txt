@@ -35,7 +35,7 @@ if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-add_library(tormpv_core STATIC src/paths.cpp src/resume.cpp src/torrent.cpp src/stream.cpp src/player.cpp)
+add_library(tormpv_core STATIC src/paths.cpp src/torrent.cpp src/stream.cpp src/player.cpp)
 target_include_directories(tormpv_core PUBLIC src)
 target_include_directories(tormpv_core SYSTEM PUBLIC "${BOOST_INCLUDE_DIR}")
 target_link_libraries(tormpv_core PUBLIC LibtorrentRasterbar::torrent-rasterbar PRIVATE Mpv::Client)

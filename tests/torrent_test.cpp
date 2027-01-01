@@ -1,6 +1,5 @@
 #include "paths.hpp"
 #include "player.hpp"
-#include "resume.hpp"
 #include "stream.hpp"
 #include "torrent.hpp"
 
@@ -76,38 +75,6 @@ TEST(Cache, SeparatePrivateDirectories) {
     }
     EXPECT_FALSE(fs::exists(other));
     EXPECT_TRUE(fs::exists(first.path()));
-}
-
-TEST(Resume, SavesOnlyTheLatestFileAndTimeAndClearsItAtEof) {
-    CacheDir root(fs::temp_directory_path());
-    const std::string key = "local test identity";
-    {
-        Resume state(root.path(), key);
-        EXPECT_FALSE(state.position());
-        state.update({4, 12.25});
-        ASSERT_TRUE(Resume(root.path(), key).position());
-        state.update({7, 421.125});
-    }
-    Resume restored(root.path(), key);
-    ASSERT_TRUE(restored.position());
-    EXPECT_EQ(restored.position()->index, 7);
-    EXPECT_DOUBLE_EQ(restored.position()->seconds, 421.125);
-    EXPECT_FALSE(Resume(root.path(), "other").position());
-    const auto file = fs::directory_iterator(root.path())->path();
-    EXPECT_EQ(file.filename().string().size(), 64U);
-    std::ifstream input(file);
-    std::string line;
-    std::getline(input, line);
-    EXPECT_EQ(line, "7 421.125");
-    input.close();
-    restored.finish(4);
-    EXPECT_TRUE(fs::exists(file));
-    restored.finish(7);
-    EXPECT_TRUE(fs::is_empty(root.path()));
-    std::ofstream(file) << "7 -1";
-    EXPECT_FALSE(Resume(root.path(), key).position());
-    std::ofstream(file) << "7 12.5 invalid";
-    EXPECT_FALSE(Resume(root.path(), key).position());
 }
 
 TEST(Paths, HandlesNonAsciiFilenamesAndAbsoluteAppPaths) {
