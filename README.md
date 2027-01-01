@@ -23,7 +23,7 @@ tormpv --list series.torrent
 tormpv --file 3 series.torrent
 ```
 
-Press `Space` to pause, `←` / `→` to seek, `t` for torrent statistics, and `q` to quit.
+Multi-video torrents open as an mpv playlist. Press `g` then `p` to pick an episode, `<` / `>` to switch episodes, `t` for torrent statistics, or `q` to quit.
 
 BitTorrent exposes your IP to peers and may upload pieces. Downloaded pieces stay on disk until exit; watching an entire video may require space for the whole file.
 

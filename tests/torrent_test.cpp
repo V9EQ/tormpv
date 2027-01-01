@@ -84,12 +84,20 @@ TEST(Cache, RestoresOnlyDhtEndpointsAndIgnoresCorruptState) {
     EXPECT_TRUE(session_settings(root.path()).dht_state.nodes.empty());
 }
 
-TEST(Selection, LargestOrExplicitIndex) {
-    const std::vector<Video> files{{2, "sample.mp4", 0, 10}, {4, "movie.mkv", 10, 100}};
-    EXPECT_EQ(select_video(files, {}).index, 4);
-    EXPECT_EQ(select_video(files, 2).index, 2);
-    EXPECT_THROW(select_video(files, 1), std::runtime_error);
-    EXPECT_THROW(select_video({}, {}), std::runtime_error);
+TEST(Selection, NaturalPlaylistOrExplicitTorrentIndex) {
+    const std::vector<Video> files{{2, "Season 1/Episode 10.mp4", 0, 10},
+                                   {4, "Season 1/Episode 2.mkv", 10, 100},
+                                   {7, "Season 2/Episode 2.mkv", 110, 100}};
+    const auto all = playlist(files);
+    ASSERT_EQ(all.size(), 3U);
+    EXPECT_EQ(all[0].index, 4);
+    EXPECT_EQ(all[1].index, 2);
+    EXPECT_EQ(all[2].index, 7);
+    const auto one = playlist(files, 2);
+    ASSERT_EQ(one.size(), 1U);
+    EXPECT_EQ(one.front().index, 2);
+    EXPECT_THROW(playlist(files, 1), std::runtime_error);
+    EXPECT_THROW(playlist({}), std::runtime_error);
     EXPECT_TRUE(is_torrent("film.TORRENT"));
     EXPECT_TRUE(is_torrent("MAGNET:?xt=urn:btih:abc"));
     EXPECT_FALSE(is_torrent("movie.mkv"));
@@ -111,14 +119,15 @@ class Swarm : public ::testing::Test {
         write_torrent(lt::create_torrent::v1_only);
     }
 
-    void write_torrent(lt::create_flags_t mode) {
+    void write_torrent(lt::create_flags_t mode,
+                       const std::string& next = std::string(512 * 1024, 'x')) {
         fs::create_directory(root.path() / "show");
         std::ofstream(root.path() / "show/a.txt") << "prefix";
         std::ofstream(root.path() / "show/b.MKV", std::ios::binary) << movie;
-        std::ofstream(root.path() / "show/c.mp4") << std::string(512 * 1024, 'x');
+        std::ofstream(root.path() / "show/c.mp4", std::ios::binary) << next;
         lt::create_torrent torrent({{"show/a.txt", 6},
                                     {"show/b.MKV", std::int64_t(movie.size())},
-                                    {"show/c.mp4", 512 * 1024}},
+                                    {"show/c.mp4", std::int64_t(next.size())}},
                                    16384, mode);
         lt::set_piece_hashes(torrent, root.path().string());
         auto bytes = torrent.generate_buf();
@@ -144,7 +153,7 @@ TEST_F(Swarm, ReadsUnalignedFileAndSeeksWithoutDownloadingTheMiddle) {
     ASSERT_NO_FATAL_FAILURE(connect(false));
     auto files = videos(*handle.torrent_file());
     ASSERT_EQ(files.size(), 2U);
-    const auto file = select_video(files, {});
+    const auto file = playlist(files).front();
     ASSERT_EQ(file.offset, 6);
     Stream stream(client, handle, file);
     std::array<char, 32768> buffer{};
@@ -172,11 +181,14 @@ TEST_F(Swarm, ReadsUnalignedFileAndSeeksWithoutDownloadingTheMiddle) {
     EXPECT_EQ(std::string_view(buffer.data(), read), std::string_view(movie).substr(distant, read));
     EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
     EXPECT_EQ(handle.piece_priority(lt::piece_index_t{5}), lt::dont_download);
+    stream.release_window();
+    for (const auto priority : handle.get_piece_priorities())
+        EXPECT_EQ(priority, lt::dont_download);
 }
 
 TEST_F(Swarm, ResolvesMagnetAndReadsFromSeed) {
     ASSERT_NO_FATAL_FAILURE(connect(true));
-    Stream stream(client, handle, select_video(videos(*handle.torrent_file()), {}));
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
     std::array<char, 100> buffer{};
     ASSERT_EQ(stream.read(buffer), 100);
     EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
@@ -184,7 +196,7 @@ TEST_F(Swarm, ResolvesMagnetAndReadsFromSeed) {
 
 TEST_F(Swarm, SlidesWindowAcrossAnEntireFile) {
     ASSERT_NO_FATAL_FAILURE(connect(false));
-    Stream stream(client, handle, select_video(videos(*handle.torrent_file()), {}));
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
     std::array<char, 65536> buffer{};
     std::size_t position = 0;
     while (position < movie.size()) {
@@ -211,10 +223,24 @@ TEST_F(Swarm, DecodesSelectedVideoWithLibmpv) {
     EXPECT_FALSE(handle.have_piece(lt::piece_index_t{handle.torrent_file()->num_pieces() - 1}));
 }
 
+TEST_F(Swarm, PlaysBothEpisodesInOneMagnetSession) {
+    std::ifstream fixture(FIXTURE_PATH, std::ios::binary);
+    ASSERT_TRUE(fixture);
+    movie.assign(std::istreambuf_iterator<char>(fixture), {});
+    write_torrent(lt::create_torrent::v1_only, movie);
+    ASSERT_NO_FATAL_FAILURE(connect(true));
+    Options options{.source = source.string(), .file = {}, .headless = true};
+    ASSERT_NO_THROW(play(options, &client, handle));
+    EXPECT_TRUE(handle.have_piece(lt::piece_index_t{0}));
+    EXPECT_TRUE(handle.have_piece(lt::piece_index_t{handle.torrent_file()->num_pieces() - 1}));
+    // With both short clips read in full, libtorrent retires the piece picker.
+    EXPECT_TRUE(handle.status().is_seeding);
+}
+
 TEST_F(Swarm, ReadsV2Torrent) {
     write_torrent(lt::create_torrent::v2_only);
     ASSERT_NO_FATAL_FAILURE(connect(false));
-    Stream stream(client, handle, select_video(videos(*handle.torrent_file()), {}));
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
     std::array<char, 100> buffer{};
     ASSERT_EQ(stream.read(buffer), 100);
     EXPECT_EQ(std::string_view(buffer.data(), 100), std::string_view(movie).substr(0, 100));
@@ -237,7 +263,7 @@ TEST_F(Swarm, CancelsBlockedReadWithoutPeers) {
     auto input = parse_source(source.string());
     input.save_path = cache.path();
     handle = client.add_torrent(input);
-    Stream stream(client, handle, select_video(videos(*input.ti), {}));
+    Stream stream(client, handle, playlist(videos(*input.ti)).front());
     auto read = std::async(std::launch::async, [&] {
         std::array<char, 10> buffer{};
         return stream.read(buffer);

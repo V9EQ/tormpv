@@ -38,6 +38,16 @@ Stream::Stream(lt::session& session, lt::torrent_handle handle, Video video)
     schedule(first);
 }
 
+void Stream::release_window() {
+    // The session outlives each playlist item. Release only this reader's requests;
+    // downloaded pieces remain verified and reusable when the user goes back.
+    handle_.clear_piece_deadlines();
+    for (int i = window_begin_; i < window_end_; ++i)
+        handle_.piece_priority(lt::piece_index_t{i}, lt::dont_download);
+    if (last_ >= window_end_)
+        handle_.piece_priority(lt::piece_index_t{last_}, lt::dont_download);
+}
+
 void Stream::set_bitrate(std::int64_t bits_per_second) {
     if (bits_per_second > 0)
         bytes_per_second_ =

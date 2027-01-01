@@ -21,7 +21,7 @@ void usage() {
     std::cout << R"(Usage: tormpv [OPTIONS] SOURCE
 
 Play a local .torrent, a quoted magnet link, a video file or a direct media URL.
-By default the largest video in a torrent is selected.
+Torrent videos play in natural path order. Use --file to play just one.
 
   --list       List videos and torrent file indexes without playing
   --file N     Play the video at index N from --list
@@ -31,6 +31,7 @@ By default the largest video in a torrent is selected.
   --           End option parsing
 
 Player keys: Space pause, arrows seek, f fullscreen, t torrent stats, q quit.
+Playlist: F8 list, > next, < previous, g then p to select a video.
 )";
 }
 

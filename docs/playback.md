@@ -3,10 +3,11 @@
 ## Sources
 
 - Use a local `.torrent` file or quote the complete `magnet:` URI so the shell does not interpret `&`. Download remote `.torrent` metadata before opening it.
+- All recognized videos in a torrent open in one mpv playlist. Paths are sorted naturally (episode 2 before episode 10). Playback advances automatically. Switching videos moves download priorities to the new file without restarting the BitTorrent session. Samples and trailers are included if they have a supported extension.
 - `--list` prints video indexes, sizes, and paths. It works offline for local metadata. Magnets need peers to provide metadata but do not request video payloads in this mode.
 - `--file INDEX` plays a single video. Use the index from the first column of `--list`, not the row number. Torrent indexes start at zero and may have gaps.
 - Local media and direct media URLs bypass BitTorrent. There is no yt-dlp integration.
-- `--headless` decodes without a display or sound. Unlike `--list`, this can download the entire selected video.
+- `--headless` decodes without a display or sound. Unlike `--list`, this can download the entire playlist. Use `--file` to limit it to one video.
 
 ## Controls
 
@@ -14,6 +15,9 @@
 | --- | --- |
 | `Space` | Pause or resume |
 | `Left` / `Right` | Seek backward / forward |
+| `g` then `p` | Pick a video from the playlist |
+| `F8` | Display the playlist |
+| `<` / `>` | Previous / next video |
 | `f` | Toggle fullscreen |
 | `j` / `#` | Cycle subtitles / audio tracks |
 | `t` | Toggle transfer rates, peer and seed counts, and buffered seconds |

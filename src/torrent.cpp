@@ -19,6 +19,7 @@
 #include <optional>
 #include <stdexcept>
 #include <stdlib.h>
+#include <string.h>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -126,15 +127,20 @@ std::vector<Video> videos(const lt::torrent_info& info) {
     return result;
 }
 
-Video select_video(const std::vector<Video>& files, std::optional<int> index) {
+std::vector<Video> playlist(std::vector<Video> files, std::optional<int> index) {
     if (files.empty())
         throw std::runtime_error("no supported video files in this torrent");
-    if (!index)
-        return *std::ranges::max_element(files, {}, &Video::size);
-    const auto it = std::ranges::find(files, *index, &Video::index);
-    if (it == files.end())
-        throw std::runtime_error("invalid video index; check --list");
-    return *it;
+    if (index) {
+        const auto it = std::ranges::find(files, *index, &Video::index);
+        if (it == files.end())
+            throw std::runtime_error("invalid video index; check --list");
+        return {*it};
+    }
+    // Compare full paths so seasons stay grouped and episode 2 precedes episode 10.
+    std::ranges::sort(files, [](const Video& a, const Video& b) {
+        return strverscmp(a.path.c_str(), b.path.c_str()) < 0;
+    });
+    return files;
 }
 
 CacheDir::CacheDir(const fs::path& root) {

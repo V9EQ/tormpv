@@ -20,6 +20,7 @@ class Stream {
     std::int64_t seek(std::int64_t offset);
     std::int64_t read(std::span<char> out);
     void cancel() { cancelled_ = true; }
+    void release_window();
     void set_bitrate(std::int64_t bits_per_second);
 
   private:
