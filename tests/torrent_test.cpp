@@ -7,7 +7,6 @@
 #include <libtorrent/address.hpp>
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/download_priority.hpp>
-#include <libtorrent/file_storage.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session.hpp>
@@ -16,6 +15,9 @@
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_status.hpp>
 #include <libtorrent/version.hpp>
+#if LIBTORRENT_VERSION_NUM < 20100
+#include <libtorrent/file_storage.hpp>
+#endif
 
 #include <array>
 #include <chrono>
