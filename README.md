@@ -12,7 +12,7 @@ Extract the **entire** [release archive](https://github.com/V9EQ/tormpv/releases
 
 | Platform | Try a local video first |
 | --- | --- |
-| Linux x86-64 | `./bin/tormpv movie.mp4` — needs `libmpv.so.2` (`libmpv2` on Ubuntu, `mpv-libs` on Fedora). |
+| Linux x86-64 | `./bin/tormpv movie.mp4` — built on Ubuntu 24.04. Requires compatible system libraries and `libmpv.so.2` (`libmpv2` on Ubuntu, `mpv-libs` on Fedora). |
 | Windows x64 | `.\bin\tormpv.exe movie.mp4` in PowerShell. Keep the DLLs beside the executable. |
 
 Use the executable path above if `tormpv` isn't on `PATH`. Run without a source for an idle window. Local media and direct media URLs bypass BitTorrent.
@@ -27,10 +27,10 @@ tormpv 'magnet:?xt=urn:btih:...' # Replace with the complete quoted link
 **Privacy:** peers see your IP address and may download pieces from you. Use trusted sources you can legally share. Magnets need peers even for `--list`. Missing pieces can stall playback indefinitely.
 
 - `Space` pauses, `←` / `→` seek and reprioritize downloads, `t` shows peers and buffer, `f` toggles fullscreen.
-- `F8` shows the playlist, `g` then `p` selects an episode, `<` / `>` switch episodes. Only the active video gets priority.
+- `F8` shows the playlist, `g` then `p` selects an episode, `<` / `>` switch episodes.
 - `q` quits. Reopen to resume via mpv's `watch_later`. `--no-resume` ignores saved positions without updating them.
 
-**Disk use:** pieces accumulate until normal exit. Even `--headless` (no window, sound or resume) can download the whole playlist. After a crash, remove only `session-*` folders of stopped sessions. DHT bootstrap addresses and shader caches may persist.
+**Bandwidth and disk use:** tormpv prioritizes playback and seeks, then uses available bandwidth for the rest of the active video. There is no app-imposed speed limit. Even while paused, the whole video can download. Pieces stay on disk until normal exit. `--headless` (no window, sound or resume) can download the entire playlist. After a crash, remove only `session-*` folders of stopped sessions. DHT bootstrap addresses and shader caches may persist.
 
 | Platform | Cache | Playback state |
 | --- | --- | --- |

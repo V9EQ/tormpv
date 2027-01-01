@@ -27,6 +27,7 @@ void usage() {
 With no source, open an idle player window.
 Play a local .torrent, a quoted magnet link, a video file or a direct media URL.
 Torrent videos play in natural path order. Use --file to play just one.
+The active video can download in full, even when playback is paused.
 
   --list       List videos and torrent file indexes without playing
   --file N     Play the video at index N from --list

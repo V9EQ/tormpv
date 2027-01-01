@@ -28,6 +28,11 @@ Stream::Stream(lt::session& session, lt::torrent_handle handle, const Video& vid
         throw std::invalid_argument("video does not match torrent metadata");
     const int first = int(info_->map_file(file_, 0, 1).piece);
     last_ = int(info_->map_file(file_, size_ - 1, 1).piece);
+    // Keep downloading while mpv is idle. Use one piece mask rather than async
+    // file-priority changes that can overwrite the urgent piece priorities.
+    std::vector<lt::download_priority_t> priorities(info_->num_pieces(), lt::dont_download);
+    std::fill(priorities.begin() + first, priorities.begin() + last_ + 1, lt::low_priority);
+    handle_.prioritize_pieces(priorities);
     handle_.piece_priority(lt::piece_index_t{first}, lt::top_priority);
     handle_.set_piece_deadline(lt::piece_index_t{first}, 0);
     // Keep the final piece wanted even after the first read: MP4 indexes and
@@ -45,10 +50,8 @@ void Stream::release_window() {
     // The session outlives each playlist item. Release only this reader's requests;
     // downloaded pieces remain verified and reusable when the user goes back.
     handle_.clear_piece_deadlines();
-    for (int i = window_begin_; i < window_end_; ++i)
-        handle_.piece_priority(lt::piece_index_t{i}, lt::dont_download);
-    if (last_ >= window_end_)
-        handle_.piece_priority(lt::piece_index_t{last_}, lt::dont_download);
+    handle_.prioritize_pieces(
+        std::vector<lt::download_priority_t>(info_->num_pieces(), lt::dont_download));
 }
 
 void Stream::set_bitrate(double bits_per_second) {
@@ -82,7 +85,7 @@ void Stream::schedule(int first) {
         if (i == last_ || (i >= first && i < end))
             continue;
         handle_.reset_piece_deadline(lt::piece_index_t{i});
-        handle_.piece_priority(lt::piece_index_t{i}, lt::dont_download);
+        handle_.piece_priority(lt::piece_index_t{i}, lt::low_priority);
     }
     window_begin_ = first;
     window_end_ = end;

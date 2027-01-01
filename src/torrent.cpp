@@ -53,7 +53,7 @@ bool is_torrent(const std::string& source) {
 lt::add_torrent_params parse_source(const std::string& source) {
     auto params = is_magnet(source) ? lt::parse_magnet_uri("magnet:?" + source.substr(8))
                                     : lt::load_torrent_file(source);
-    // Ignore magnet `so` selections: only the active read window may request data.
+    // Ignore magnet `so` selections. Only the active video may request data.
     params.file_priorities.clear();
     params.piece_priorities.clear();
     params.flags |= lt::torrent_flags::default_dont_download;
@@ -63,7 +63,7 @@ lt::add_torrent_params parse_source(const std::string& source) {
 
 lt::settings_pack network_settings() {
     lt::settings_pack settings;
-    // A filled read window looks like a finished torrent. Keep seed connections for seeks.
+    // Keep seed connections when one episode finishes and the next is not yet open.
     settings.set_bool(lt::settings_pack::close_redundant_connections, false);
     settings.set_bool(lt::settings_pack::ssrf_mitigation, true);
     return settings;

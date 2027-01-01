@@ -92,11 +92,9 @@ Player create_player(const Options& options, bool torrent) {
         option("prefetch-playlist", "no");
         optional_option("osd-playlist-entry", "filename");
         option("autoload-files", "no");
+        // Custom streams are not necessarily recognized as network inputs. Let
+        // mpv manage its own demuxer buffers independently of torrent downloading.
         option("cache", "yes");
-        option("cache-secs", "60");
-        option("cache-pause-initial", "no");
-        option("demuxer-max-bytes", "128MiB");
-        option("demuxer-max-back-bytes", "32MiB");
     }
     check(mpv_request_log_messages(player.get(), "error"), "logging");
     check(mpv_initialize(player.get()), "mpv initialization");

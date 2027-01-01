@@ -4,6 +4,7 @@
 
 #include <libtorrent/address.hpp>
 #include <libtorrent/download_priority.hpp>
+#include <libtorrent/torrent_status.hpp>
 
 #include <array>
 #include <future>
@@ -12,7 +13,7 @@
 #include <string_view>
 
 namespace tormpv::test {
-TEST_F(Swarm, ReadsUnalignedFileAndSeeksWithoutDownloadingTheMiddle) {
+TEST_F(Swarm, ReadsOnlySelectedBytesAcrossUnalignedBoundaries) {
     ASSERT_NO_FATAL_FAILURE(connect(false));
     auto files = videos(*handle.torrent_file());
     ASSERT_EQ(files.size(), 2U);
@@ -32,18 +33,43 @@ TEST_F(Swarm, ReadsUnalignedFileAndSeeksWithoutDownloadingTheMiddle) {
     EXPECT_EQ(stream.seek(file.size + 1), -1);
     EXPECT_EQ(stream.seek(11), 11);
     EXPECT_EQ(stream.read(buffer), n - 11);
-    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
-    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{200}), lt::dont_download);
     EXPECT_EQ(handle.piece_priority(lt::piece_index_t{400}), lt::dont_download);
+}
 
+TEST_F(Swarm, PromotesColdSeekBeforeTheSeedConnects) {
+    ASSERT_NO_FATAL_FAILURE(start_seed());
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    Stream stream(client, handle, playlist(videos(*input.ti)).front());
+    const lt::piece_index_t cold{300};
+    ASSERT_FALSE(handle.have_piece(cold));
+    ASSERT_EQ(handle.piece_priority(cold), lt::low_priority);
     const auto distant = 300 * 16384 + 7;
-    ASSERT_FALSE(handle.have_piece(lt::piece_index_t{300}));
     ASSERT_EQ(stream.seek(distant), distant);
-    const auto read = stream.read(buffer);
-    ASSERT_GT(read, 0);
-    EXPECT_EQ(std::string_view(buffer.data(), read), std::string_view(movie).substr(distant, read));
-    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{200}));
-    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{5}), lt::dont_download);
+    std::array<char, 32768> buffer{};
+    auto read = std::async(std::launch::async, [&] { return stream.read(buffer); });
+    EXPECT_TRUE(await([&] { return handle.piece_priority(cold) == lt::top_priority; }));
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{5}), lt::low_priority);
+    handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
+    if (read.wait_for(seconds{8}) != std::future_status::ready)
+        stream.cancel();
+    const auto n = read.get();
+    ASSERT_GT(n, 0);
+    EXPECT_EQ(std::string_view(buffer.data(), n), std::string_view(movie).substr(distant, n));
+    stream.release_window();
+    for (const auto priority : handle.get_piece_priorities())
+        EXPECT_EQ(priority, lt::dont_download);
+}
+
+TEST_F(Swarm, DownloadsActiveVideoBeyondReadAheadWithoutPlayerReads) {
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
+    // A full demuxer cache or paused player should not stop the transfer.
+    ASSERT_TRUE(await(
+        [&] { return handle.have_piece(lt::piece_index_t{200}) && handle.status().is_finished; }));
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{400}));
+    EXPECT_EQ(handle.piece_priority(lt::piece_index_t{400}), lt::dont_download);
     stream.release_window();
     for (const auto priority : handle.get_piece_priorities())
         EXPECT_EQ(priority, lt::dont_download);

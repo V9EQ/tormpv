@@ -38,7 +38,7 @@ Use C++20, RAII and explicit ownership. Prefer documented libmpv, libtorrent and
 
 - `src/main.cpp`: ordinary media bypasses libtorrent. Local `--list` stays offline. `packaging/tormpv.desktop` passes one source after `--`; without one, open an idle window without a picker or torrent session. Test GIO with the stub in `tests/desktop_handler.sh`.
 - `src/torrent.*`: keep original file indexes and natural playlist order. Treat metadata as untrusted. Never read from disk using torrent paths. Persist only DHT bootstrap endpoints, not torrent history or session settings.
-- `src/stream.*`: use libtorrent file mapping and verified buffers. Keep byte offsets 64-bit and reads inside the selected file. Missing pieces are not EOF. Bound the priority window and retire stale priorities after seeks and before switching tracks.
+- `src/stream.*`: use libtorrent file mapping and verified buffers. Keep byte offsets 64-bit and reads inside the selected file. Missing pieces are not EOF. Bound urgent deadlines, not bandwidth. Allow background downloads only for the active video. Demote stale priorities on seek and clear all requests on track close.
 - `src/player.*`: own libmpv, its event loop and isolated `watch_later`. Use native playlist selection for resume.
 - `src/bridge.*`: build stable torrent URIs and register the read-only stream protocol. Only one reader consumes session alerts. Never call mpv from stream callbacks, block cancellation on I/O or let exceptions cross the C ABI. Destroy mpv, bridge, libtorrent session and private cache directory in that order.
 
