@@ -18,9 +18,12 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#ifdef _WIN32
 #include <random>
-#include <stdexcept>
+#else
 #include <stdlib.h>
+#endif
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>

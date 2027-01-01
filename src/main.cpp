@@ -17,7 +17,9 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#ifdef _WIN32
 #include <vector>
+#endif
 
 namespace {
 using namespace tormpv;

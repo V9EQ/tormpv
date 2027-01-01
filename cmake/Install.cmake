@@ -6,10 +6,10 @@ if(WIN32)
     # Resolve the entire MinGW DLL closure, never copying Windows system libraries.
     get_filename_component(toolchain_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
     install(RUNTIME_DEPENDENCY_SET player_runtime
-        RUNTIME DESTINATION bin
         PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
-        POST_EXCLUDE_REGEXES "[\\\\/][Ww][Ii][Nn][Dd][Oo][Ww][Ss][\\\\/]"
-        DIRECTORIES "${toolchain_bin}")
+        POST_EXCLUDE_REGEXES "[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Tt][Ee][Mm]32/"
+        DIRECTORIES "${toolchain_bin}"
+        RUNTIME DESTINATION bin)
     set(CPACK_GENERATOR ZIP)
 else()
     set(CPACK_GENERATOR TGZ)
