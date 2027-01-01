@@ -1,6 +1,6 @@
 # Working on tormpv
 
-Scope: the entire repository. See [README.md](README.md) for user-facing behavior and dependencies. Use English only for all documentation, identifiers, code comments, CLI messages, and commits. Keep the README focused on the quick start. Put detailed guides in `docs/`.
+Scope: the entire repository. See [README.md](README.md) for user-facing behavior and dependencies. Use English only for all documentation, identifiers, code comments, CLI messages, and commits. Keep the README self-contained for setup and first playback. Put detailed guides in `docs/`.
 
 ## Boundaries
 
@@ -19,6 +19,8 @@ ctest --test-dir build-dev --parallel 3 --output-on-failure
 clang-format --dry-run --Werror src/*.cpp src/*.hpp tests/*.cpp
 git diff --check
 ```
+
+For a nonstandard Boost installation, configure with `-DBOOST_INCLUDE_DIR=/path/to/include`.
 
 For changes to callback ownership, buffer arithmetic or cancellation, repeat the tests with sanitizers:
 
