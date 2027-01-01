@@ -1,8 +1,5 @@
 #include "paths.hpp"
 #include "player.hpp"
-#ifdef __APPLE__
-#include "macos.hpp"
-#endif
 #include "torrent.hpp"
 
 #include <libtorrent/session.hpp>
@@ -114,13 +111,7 @@ static int cli(int argc, char** argv) {
     std::signal(SIGINT, [](int sig) { tormpv::interrupted = sig; });
     std::signal(SIGTERM, [](int sig) { tormpv::interrupted = sig; });
     try {
-        const auto options = parse_args(argc, argv);
-#ifdef __APPLE__
-        if (!options.headless && !options.list)
-            run_with_cocoa([&] { run(options); });
-        else
-#endif
-            run(options);
+        run(parse_args(argc, argv));
         return tormpv::interrupted ? 128 + tormpv::interrupted : 0;
     } catch (const std::exception& error) {
         std::cerr << "tormpv: " << error.what() << '\n';

@@ -9,22 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  unix:
+  linux:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-latest
-            image: ubuntu:24.04
-            package: true
-          - runner: ubuntu-latest
-            image: fedora:latest
-          - runner: ubuntu-latest
-            image: archlinux:base-devel
-          - runner: macos-latest
-            image: ''
-            package: true
-    runs-on: ${{ matrix.runner }}
+        image: ['ubuntu:24.04', 'fedora:latest', 'archlinux:base-devel']
+    runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     timeout-minutes: 25
     steps:
@@ -44,24 +34,15 @@ jobs:
       - name: Install rolling distribution packages
         if: matrix.image == 'archlinux:base-devel'
         run: pacman -Syu --noconfirm --needed cmake ninja pkgconf boost libtorrent-rasterbar mpv gtest ffmpeg desktop-file-utils librsvg
-      - name: Install Homebrew packages
-        if: runner.os == 'macOS'
-        run: brew install cmake ninja pkgconf boost libtorrent-rasterbar mpv googletest ffmpeg
-      - name: Build, test and package
+      - name: Build and test
         shell: bash
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DTORMPV_TEST_GUI=${{ runner.os == 'macOS' && 'ON' || 'OFF' }} \
             -DTORMPV_BUNDLE_LINUX_RUNTIME=${{ matrix.image == 'ubuntu:24.04' && 'ON' || 'OFF' }}
           cmake --build build --parallel 2
           ctest --test-dir build --parallel 2 --output-on-failure
-      - name: Diagnose macOS video output failures
-        if: failure() && runner.os == 'macOS' && hashFiles('build/tormpv') != ''
-        run: |
-          mpv --no-config --gpu-context=help
-          lldb --batch -o run -k 'thread backtrace all' -- build/tormpv --no-resume build/fixture.mp4
       - name: Verify release archive
-        if: matrix.package
+        if: matrix.image == 'ubuntu:24.04'
         shell: bash
         run: |
           cpack --config build/CPackConfig.cmake -B dist
@@ -69,7 +50,7 @@ jobs:
           tar -xzf dist/*.tar.gz -C unpacked
           unpacked/*/bin/tormpv --headless build/fixture.mp4
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: matrix.package
+        if: matrix.image == 'ubuntu:24.04'
         with:
           name: ${{ runner.os }}-${{ runner.arch }}
           path: dist/*.tar.gz

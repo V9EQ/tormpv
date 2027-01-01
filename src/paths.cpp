@@ -29,15 +29,6 @@ fs::path app_path(Directory directory) {
                                              : "State");
 #else
     const auto* home = std::getenv("HOME");
-#ifdef __APPLE__
-    if (!home || !fs::path(home).is_absolute())
-        throw std::runtime_error("HOME must be an absolute path");
-    const auto library = fs::path(home) / "Library";
-    if (directory == Directory::Cache)
-        return library / "Caches" / "tormpv";
-    return library / "Application Support" / "tormpv" /
-           (directory == Directory::Config ? "config" : "state");
-#else
     const auto* variable = directory == Directory::Cache    ? "XDG_CACHE_HOME"
                            : directory == Directory::Config ? "XDG_CONFIG_HOME"
                                                             : "XDG_STATE_HOME";
@@ -49,7 +40,6 @@ fs::path app_path(Directory directory) {
                            : directory == Directory::Config ? ".config"
                                                             : ".local/state";
     return fs::path(home) / fallback / "tormpv";
-#endif
 #endif
 }
 

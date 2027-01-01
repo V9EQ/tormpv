@@ -4,7 +4,7 @@
 
 # tormpv
 
-Stream videos from magnets and local `.torrent` files with [libtorrent](https://www.libtorrent.org/) and [libmpv](https://mpv.io/). No separate torrent client, HTTP server or changes to mpv required.
+Stream videos on Linux and Windows from magnets and local `.torrent` files with [libtorrent](https://www.libtorrent.org/) and [libmpv](https://mpv.io/). No separate torrent client, HTTP server or changes to mpv required.
 
 ## First playback
 
@@ -14,9 +14,8 @@ Extract the **entire** [release archive](https://github.com/V9EQ/tormpv/releases
 | --- | --- |
 | Linux x86-64 | `./bin/tormpv movie.mp4` — needs `libmpv.so.2` (`libmpv2` on Ubuntu, `mpv-libs` on Fedora). |
 | Windows x64 | `.\bin\tormpv.exe movie.mp4` in PowerShell. Keep the DLLs beside the executable. |
-| macOS Apple silicon | `./bin/tormpv --headless movie.mp4` — experimental; the GUI can crash. Homebrew libraries are not bundled. |
 
-Use the executable path above if `tormpv` isn't on `PATH`. No source opens an idle window. Local media and direct media URLs bypass BitTorrent.
+Use the executable path above if `tormpv` isn't on `PATH`. Run without a source for an idle window. Local media and direct media URLs bypass BitTorrent.
 
 ```sh
 tormpv --list series.torrent     # List video indexes offline
@@ -37,7 +36,6 @@ tormpv 'magnet:?xt=urn:btih:...' # Replace with the complete quoted link
 | --- | --- | --- |
 | Linux | `~/.cache/tormpv` | `~/.local/state/tormpv` (both respect XDG overrides) |
 | Windows | `%LOCALAPPDATA%\tormpv\Cache` | `%LOCALAPPDATA%\tormpv\State` |
-| macOS | `~/Library/Caches/tormpv` | `~/Library/Application Support/tormpv/state` |
 
 ## Build from source
 
@@ -50,8 +48,6 @@ sudo apt install g++ cmake ninja-build pkg-config libboost-dev libtorrent-raster
 sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config boost-devel rb_libtorrent-devel mpv-devel gtest-devel ffmpeg-free desktop-file-utils glib2 diffutils librsvg2-tools
 # Arch Linux
 sudo pacman -S --needed base-devel cmake ninja pkgconf boost libtorrent-rasterbar mpv gtest ffmpeg desktop-file-utils librsvg
-# macOS (Homebrew)
-brew install cmake ninja pkgconf boost libtorrent-rasterbar mpv googletest ffmpeg
 # Windows: stay in the MSYS2 CLANG64 shell for the entire build
 pacman -S --needed mingw-w64-clang-x86_64-{clang,cmake,ninja,boost,libtorrent-rasterbar,mpv,gtest,ffmpeg}
 ```

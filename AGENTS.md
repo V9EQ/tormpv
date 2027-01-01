@@ -14,7 +14,7 @@ Applies to the entire repository. Use English for documentation, code, comments,
 cmake -S . -B build/dev -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
 cmake --build build/dev --parallel 3
 ctest --test-dir build/dev --parallel 3 --output-on-failure
-clang-format --dry-run --Werror src/*.cpp src/*.hpp src/*.mm tests/*.cpp tests/*.hpp
+clang-format --dry-run --Werror src/*.cpp src/*.hpp tests/*.cpp tests/*.hpp
 git diff --check
 ```
 
