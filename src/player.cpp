@@ -2,6 +2,7 @@
 #include "bridge.hpp"
 #include "cache.hpp"
 #include "paths.hpp"
+#include "playback.hpp"
 #include "status.hpp"
 #include "torrent.hpp"
 
@@ -20,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace tormpv {
 static_assert(MPV_CLIENT_API_VERSION >= MPV_MAKE_VERSION(2, 2), "libmpv API 2.2 or newer required");
@@ -116,9 +118,10 @@ double number(mpv_handle* player, const char* property) {
     return value;
 }
 
-bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player, const lt::session& session,
-                   const NetworkOptions& network) {
+bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player, lt::session& session,
+                   const NetworkOptions& network, Diagnostics& diagnostics) {
     auto update = Clock::now();
+    std::vector<lt::alert*> alerts;
     while (!interrupted) {
         const auto status = handle.status({});
         if (status.errc)
@@ -127,7 +130,12 @@ bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player, const l
             return true;
         if (Clock::now() >= update) {
             check_interface(session, network);
-            const auto message = std::format("Waiting for metadata · {} peers", status.num_peers);
+            session.pop_alerts(&alerts);
+            for (auto* alert : alerts)
+                diagnostics.record(*alert);
+            auto message = std::format("Waiting for metadata · {} peers", status.num_peers);
+            if (auto details = diagnostics.summary(); !details.empty())
+                message += '\n' + details;
             if (player)
                 show(player, message);
             else
@@ -144,6 +152,7 @@ bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player, const l
 
 struct Playback {
     // Destruction order matters: mpv closes its streams before the bridge goes away.
+    Diagnostics diagnostics;
     std::optional<Bridge> bridge;
     Player player{nullptr, mpv_terminate_destroy};
     void run(const Options& options, lt::session* session, const lt::torrent_handle& handle);
@@ -156,18 +165,19 @@ void Playback::run(const Options& options, lt::session* session, const lt::torre
         // Magnet metadata can take time. Give the user a cancellable window while waiting.
         if (!options.list && !handle.status({}).has_metadata)
             player = create_player(options, true);
-        if (!wait_metadata(handle, player.get(), *session, options.network))
+        if (!wait_metadata(handle, player.get(), *session, options.network, diagnostics))
             return;
         info = handle.torrent_file();
         if (options.list)
             return list_videos(*info);
-        bridge.emplace(*session, handle, *info, options.file);
+        bridge.emplace(*session, handle, *info, options.file, &diagnostics);
     }
     if (!player)
         player = create_player(options, session != nullptr);
     auto* mpv = player.get();
+    std::optional<TorrentPlayback> torrent;
     if (bridge) {
-        check(mpv_hook_add(mpv, 0, "on_load", 0), "media load hook");
+        torrent.emplace(mpv);
         const char* bind[] = {"define-section", "tormpv", "t script-message tormpv-stats", "force",
                               nullptr};
         const char* enable[] = {"enable-section", "tormpv", nullptr};
@@ -184,18 +194,16 @@ void Playback::run(const Options& options, lt::session* session, const lt::torre
     auto update = Clock::now();
     while (!interrupted) {
         auto* event = mpv_wait_event(mpv, 0.1);
-        if (bridge)
+        if (bridge) {
             bridge->check_error();
+            torrent->process(*event, bridge->waiting_piece());
+        }
         switch (event->event_id) {
         case MPV_EVENT_SHUTDOWN:
             return;
-        case MPV_EVENT_HOOK: {
-            const auto id = static_cast<mpv_event_hook*>(event->data)->id;
-            check(mpv_set_property_string(mpv, "file-local-options/access-references", "no"),
-                  "disable media references");
-            check(mpv_hook_continue(mpv, id), "continue media load");
+        case MPV_EVENT_SEEK:
+            update = Clock::now();
             break;
-        }
         case MPV_EVENT_LOG_MESSAGE:
             std::cerr << static_cast<mpv_event_log_message*>(event->data)->text;
             break;
@@ -243,16 +251,24 @@ void Playback::run(const Options& options, lt::session* session, const lt::torre
             if (started)
                 bridge->set_bitrate(number(mpv, "video-bitrate") + number(mpv, "audio-bitrate"));
             const int waiting = bridge->waiting_piece();
-            int paused_for_cache = 0;
-            if (waiting >= 0 && started)
-                mpv_get_property(mpv, "paused-for-cache", MPV_FORMAT_FLAG, &paused_for_cache);
-            const bool stalled = waiting >= 0 && previous_wait == waiting &&
-                                 (!started || paused_for_cache || show_stats);
+            const auto phase = torrent->phase();
+            const bool same_piece = waiting >= 0 && previous_wait == waiting;
             previous_wait = waiting;
-            if (!started || show_stats || stalled) {
+            if (show_stats || phase == Phase::Opening || phase == Phase::Buffering ||
+                (phase == Phase::Seeking && same_piece)) {
                 auto line = playback_stats(status, number(mpv, "demuxer-cache-duration"));
-                if (!started || stalled)
-                    line = buffering_reason(handle, status, stalled ? waiting : -1) + '\n' + line;
+                if (phase == Phase::Seeking)
+                    line = "Seeking…\n" + line;
+                else if (phase == Phase::Paused)
+                    line = "Paused\n" + line;
+                else if (phase == Phase::Opening || phase == Phase::Buffering) {
+                    const auto reason =
+                        waiting >= 0 ? buffering_reason(handle, status, same_piece ? waiting : -1)
+                                     : (phase == Phase::Opening ? "Opening…" : "Buffering…");
+                    line = reason + '\n' + line;
+                }
+                if (auto details = diagnostics.summary(); !details.empty())
+                    line += '\n' + details;
                 if (const auto* video = bridge->active_video(); show_stats && video)
                     line += '\n' + download_progress(*info, *video, status);
                 if (!options.headless)

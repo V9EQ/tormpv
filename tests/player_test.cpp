@@ -1,5 +1,7 @@
+#include "bridge.hpp"
 #include "cache.hpp"
 #include "paths.hpp"
+#include "playback.hpp"
 #include "player.hpp"
 #include "swarm.hpp"
 
@@ -11,6 +13,7 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <stdexcept>
 
 namespace tormpv::test {
 TEST_F(Swarm, DecodesSelectedVideoWithLibmpv) {
@@ -40,6 +43,99 @@ TEST_F(Swarm, PlaysBothEpisodesInOneMagnetSession) {
     // With both short clips read in full, libtorrent retires the piece picker.
     EXPECT_TRUE(handle.status().is_seeding);
 }
+
+TEST_F(Swarm, PlaysMatroskaAndTransportStreamFromOneTorrent) {
+    std::ifstream mkv(MKV_PATH, std::ios::binary);
+    std::ifstream ts(TS_PATH, std::ios::binary);
+    ASSERT_TRUE(mkv && ts);
+    movie.assign(std::istreambuf_iterator<char>(mkv), {});
+    const std::string transport(std::istreambuf_iterator<char>{ts}, {});
+    ASSERT_TRUE(movie.starts_with("\x1a\x45\xdf\xa3"));
+    ASSERT_TRUE(transport.starts_with('\x47'));
+    write_torrent(lt::create_torrent::v1_only, transport);
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    Options options{.source = source, .file = {}, .headless = true};
+    ASSERT_NO_THROW(play(options, &client, handle));
+    EXPECT_TRUE(handle.status({}).is_seeding);
+}
+
+void Swarm::seek_past_gap(GapAction action) {
+    const bool paused = action == GapAction::Pause;
+    std::ifstream clip(SEEK_PATH, std::ios::binary);
+    ASSERT_TRUE(clip);
+    movie.assign(std::istreambuf_iterator<char>(clip), {});
+    write_torrent(lt::create_torrent::v1_only, movie);
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    ASSERT_TRUE(await([&] { return handle.status({}).state == lt::torrent_status::finished; }));
+
+    // A faststart MP4 with a hole well before the target. No seed can fill it.
+    const auto payload = "prefix" + movie + movie;
+    const int size = input.ti->piece_length();
+    const int count = int(input.ti->map_file(lt::file_index_t{1}, movie.size() - 1, 1).piece) + 1;
+    const int gap = count / 3;
+    const int supplied = action == GapAction::Next ? input.ti->num_pieces() : count;
+    for (int i = 0; i < supplied; ++i) {
+        if (i != gap)
+            handle.add_piece(lt::piece_index_t{i}, payload.data() + i * size);
+    }
+    ASSERT_TRUE(await([&] { return handle.status({}).num_pieces == supplied - 1; }));
+    Options options{.source = source, .file = {}, .headless = true};
+    Bridge bridge(client, handle, *input.ti, options.file);
+    auto player = create_player(options, true);
+    auto* mpv = player.get();
+    TorrentPlayback playback(mpv);
+    ASSERT_GE(mpv_set_property_string(mpv, "untimed", "no"), 0);
+    ASSERT_GE(mpv_set_property_string(mpv, "pause", paused ? "yes" : "no"), 0);
+    ASSERT_GE(mpv_set_property_string(mpv, "aid", "2"), 0);
+    ASSERT_GE(bridge.load(mpv), 0);
+    int opens = 0;
+    auto pump = [&] {
+        auto* event = mpv_wait_event(mpv, 0.05);
+        bridge.check_error();
+        playback.process(*event, bridge.waiting_piece());
+        if (event->event_id == MPV_EVENT_START_FILE)
+            ++opens;
+        if (event->event_id == MPV_EVENT_SHUTDOWN)
+            throw std::runtime_error("unexpected player shutdown");
+        return event->event_id;
+    };
+    ASSERT_TRUE(await([&] { return pump() == MPV_EVENT_PLAYBACK_RESTART; }));
+    ASSERT_TRUE(await([&] { return bridge.waiting_piece() == gap; }));
+    EXPECT_EQ(playback.phase(), paused ? Phase::Paused : Phase::Playing);
+    const char* seek[] = {"seek", "17", "absolute+exact", nullptr};
+    ASSERT_GE(mpv_command(mpv, seek), 0);
+    ASSERT_TRUE(await([&] { return pump() == MPV_EVENT_SEEK; }));
+    EXPECT_EQ(playback.phase(), Phase::Seeking);
+    if (action == GapAction::Next) {
+        const char* next[] = {"playlist-next", "force", nullptr};
+        ASSERT_GE(mpv_command(mpv, next), 0);
+    } else if (action == GapAction::Refill) {
+        handle.add_piece(lt::piece_index_t{gap}, payload.data() + gap * size);
+    } else {
+        seek[1] = "19";
+        ASSERT_GE(mpv_command(mpv, seek), 0);
+    }
+    ASSERT_TRUE(await([&] { return pump() == MPV_EVENT_PLAYBACK_RESTART; }));
+    EXPECT_EQ(opens, action == GapAction::Refill ? 1 : 2);
+    EXPECT_EQ(playback.phase(), paused ? Phase::Paused : Phase::Playing);
+    ASSERT_NE(bridge.active_video(), nullptr);
+    EXPECT_EQ(bridge.active_video()->index, action == GapAction::Next ? 2 : 1);
+    double position = 0;
+    ASSERT_GE(mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &position), 0);
+    const int target = action == GapAction::Next ? 0 : action == GapAction::Refill ? 17 : 19;
+    EXPECT_NEAR(position, target, 0.5);
+    std::int64_t audio = 0;
+    ASSERT_GE(mpv_get_property(mpv, "aid", MPV_FORMAT_INT64, &audio), 0);
+    EXPECT_EQ(audio, 2);
+    EXPECT_EQ(handle.have_piece(lt::piece_index_t{gap}), action == GapAction::Refill);
+}
+
+TEST_F(Swarm, SeeksPastUnavailablePieceDuringPlayback) { seek_past_gap(GapAction::Play); }
+TEST_F(Swarm, SeeksPastUnavailablePieceWhilePaused) { seek_past_gap(GapAction::Pause); }
+TEST_F(Swarm, AvoidsReloadWhenBlockedReadCompletes) { seek_past_gap(GapAction::Refill); }
+TEST_F(Swarm, DropsPendingSeekWhenSwitchingEpisodes) { seek_past_gap(GapAction::Next); }
 
 #ifdef TORMPV_TEST_GUI
 TEST_F(Swarm, ResumesSecondEpisodeWithMpvWatchLater) {

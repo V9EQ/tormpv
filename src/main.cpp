@@ -42,7 +42,8 @@ The active video can download in full, even when playback is paused.
   --version         Print version
   --                End option parsing
 
-Player keys: Space pause, arrows seek, f fullscreen, t torrent stats, q quit.
+Player keys: Space pause, arrows seek, f fullscreen, t torrent stats and diagnostics, q quit.
+A seek blocked on the same piece for 2 seconds retries once in the same torrent session.
 Playlist: F8 list, > next, < previous, g then p to select a video.
 )";
 }

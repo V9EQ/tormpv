@@ -40,6 +40,8 @@ class Swarm : public ::testing::Test {
     void start_seed();
     void connect(bool magnet);
     void check_late_seed(bool magnet);
+    enum class GapAction { Play, Pause, Refill, Next };
+    void seek_past_gap(GapAction action);
 
     CacheDir root{fs::temp_directory_path()};
     CacheDir cache{root.path()};

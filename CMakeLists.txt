@@ -39,7 +39,7 @@ endif()
 
 add_library(tormpv_core STATIC
     src/paths.cpp src/cache.cpp src/network.cpp src/torrent.cpp src/stream.cpp
-    src/bridge.cpp src/player.cpp src/status.cpp)
+    src/bridge.cpp src/player.cpp src/playback.cpp src/status.cpp)
 target_include_directories(tormpv_core PUBLIC src)
 target_include_directories(tormpv_core SYSTEM PUBLIC "${BOOST_INCLUDE_DIR}")
 target_link_libraries(tormpv_core PUBLIC LibtorrentRasterbar::torrent-rasterbar Mpv::Client)
@@ -74,11 +74,25 @@ if(BUILD_TESTING)
         COMMAND "${FFMPEG}" -v error -nostdin -y -f lavfi
                 -i testsrc2=size=320x180:rate=24:duration=${duration} -c:v mpeg4 -q:v 4 -threads 1 "${FIXTURE}"
         VERBATIM)
+    set(SEEK_CLIP "${CMAKE_CURRENT_BINARY_DIR}/seek.mp4")
+    set(MKV_CLIP "${CMAKE_CURRENT_BINARY_DIR}/fixture.mkv")
+    set(TS_CLIP "${CMAKE_CURRENT_BINARY_DIR}/fixture.ts")
+    add_custom_command(OUTPUT "${SEEK_CLIP}"
+        COMMAND "${FFMPEG}" -v error -nostdin -y -f lavfi
+            -i testsrc2=size=640x360:rate=24:duration=24 -f lavfi -i anullsrc=r=44100:d=24
+            -map 0:v -map 1:a -map 1:a -c:a alac -c:v mpeg4 -g 24 -q:v 4 -threads 1
+            -movflags +faststart "${SEEK_CLIP}"
+        VERBATIM)
+    add_custom_command(OUTPUT "${MKV_CLIP}" "${TS_CLIP}"
+        COMMAND "${FFMPEG}" -v error -nostdin -y -i "${FIXTURE}"
+            -c copy "${MKV_CLIP}" -c:v mpeg2video -threads 1 -q:v 4 "${TS_CLIP}"
+        DEPENDS "${FIXTURE}" VERBATIM)
     add_executable(tormpv_tests
         tests/cache_test.cpp tests/network_test.cpp tests/torrent_test.cpp
         tests/stream_test.cpp tests/player_test.cpp tests/swarm.cpp
-        "${FIXTURE}")
-    target_compile_definitions(tormpv_tests PRIVATE FIXTURE_PATH="${FIXTURE}")
+        "${FIXTURE}" "${SEEK_CLIP}" "${MKV_CLIP}" "${TS_CLIP}")
+    target_compile_definitions(tormpv_tests PRIVATE FIXTURE_PATH="${FIXTURE}"
+        SEEK_PATH="${SEEK_CLIP}" MKV_PATH="${MKV_CLIP}" TS_PATH="${TS_CLIP}")
     target_link_libraries(tormpv_tests PRIVATE tormpv_core GTest::gtest_main)
     include(GoogleTest)
     if(TORMPV_TEST_GUI)

@@ -28,8 +28,9 @@ tormpv --interface wg0 --upload-limit 2M movie.torrent
 
 **Privacy:** peers see your IP address and may download pieces from you. Use trusted sources you can legally share. Magnets need peers even for `--list`. `--interface` binds libtorrent to a Linux device, Windows adapter GUID in braces or local IP. It is not a VPN kill switch: DNS and routing remain OS-controlled. `--upload-limit` takes bytes/s, `K` (KiB/s), `M` (MiB/s) or `0` (unlimited). Downloads are not rate-limited.
 
-- `Space` pauses, `←` / `→` seek and reprioritize downloads, `f` toggles fullscreen.
-- `t` shows peers, rates, buffered seconds and verified file regions (`█` complete, `▒` partial, `·` missing). This map follows file bytes. The line on mpv's seekbar follows cached playback time.
+- `Space` pauses, `←` / `→` seek and reprioritize downloads, `f` toggles fullscreen. If a seek stays blocked on the same piece for two seconds, tormpv asks mpv to reopen the current episode once at the requested time. Verified pieces stay cached. Playback still needs peers if the new position or the container index is missing.
+- `t` shows peers, rates, buffered seconds and verified file regions (`█` complete, `▒` partial, `·` missing). This map follows file bytes. The line on mpv's seekbar follows cached playback time. Background reads alone do not mean playback is buffering.
+- During waits and in `t` statistics, diagnostics report DHT bootstrap and session counts for tracker, metadata, integrity, listening and performance problems when available. These counts are cumulative, not necessarily the cause of the current wait. Tracker URLs and replies are not shown.
 - `F8` shows the playlist, `g` then `p` selects an episode, `<` / `>` switch episodes.
 - `q` quits. Reopen to resume via mpv's `watch_later`. `--no-resume` ignores saved positions without updating them.
 
