@@ -69,6 +69,8 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/tormpv --headless build/release/fixture.mp4
 ```
 
+For optional Linux buffering measurements, configure the Release build with `-DTORMPV_TEST_EXTENDED=ON`, rebuild and run `ctest --test-dir build/release -R '^Benchmark\.Cache' -V`. Each profile feeds generated pieces to libtorrent on the same schedule, including six seconds at 32 KiB/s. Compare time to first playback progress, buffering pauses, a seek and process peak RSS. This measures mpv cache behavior, not public swarm speed. Reconfigure with `-DTORMPV_TEST_EXTENDED=OFF` afterwards.
+
 Omit `--headless` to test a window. For just the player use `-DBUILD_TESTING=OFF` and skip the tests and clip. To package the Windows ZIP, run `cpack --config build/release/CPackConfig.cmake -B build/dist`.
 
 ### Linux desktop integration

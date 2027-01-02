@@ -1,4 +1,6 @@
 #include "bridge.hpp"
+#include "paths.hpp"
+#include "playback.hpp"
 #include "player.hpp"
 #include "swarm.hpp"
 
@@ -15,6 +17,7 @@
 #include <future>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -90,6 +93,7 @@ class Playback {
 class Stress : public Swarm {
   protected:
     Options options{.source = source, .file = 1, .headless = true};
+    void cache_profile(const char* name, bool initial, const char* wait, bool capped = false);
 
     // Background downloads are not sequential. Do not time an already cached
     // piece, an outstanding request, the urgent window or the prefetched tail.
@@ -288,6 +292,95 @@ TEST_F(Benchmark, ColdStreamSeek) {
     metric("seek_new_verified_behind_bytes", behind);
     stream.release_window();
 }
+
+// Replay the same delivery schedule for every profile. Rate-limiting a seed
+// alone leaves different holes in the file on every run, masking mpv's effect.
+void Stress::cache_profile(const char* name, bool initial, const char* wait, bool capped) {
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    ASSERT_TRUE(await([&] { return handle.status({}).state == lt::torrent_status::finished; }));
+    const auto payload = "prefix" + movie + movie;
+    const auto size = input.ti->piece_length();
+    const int last = int(input.ti->map_file(lt::file_index_t{1}, movie.size() - 1, 1).piece);
+    int next = 0;
+    Bridge bridge(client, handle, *handle.torrent_file(), options.file);
+    auto player = create_player(options, true);
+    auto* mpv = player.get();
+    TorrentPlayback playback(mpv);
+    ASSERT_GE(mpv_set_property_string(mpv, "untimed", "no"), 0);
+    ASSERT_GE(mpv_set_property_string(mpv, "cache-pause-initial", initial ? "yes" : "no"), 0);
+    ASSERT_GE(mpv_set_property_string(mpv, "cache-pause-wait", wait), 0);
+    if (capped) {
+        ASSERT_GE(mpv_set_property_string(mpv, "cache-secs", "5"), 0);
+    }
+    const auto start = Clock::now();
+    ASSERT_GE(bridge.load(mpv), 0);
+    double first_frame = -1;
+    double stalled_ms = 0;
+    int stalls = 0;
+    std::optional<Clock::time_point> stall, seek;
+    while (Clock::now() - start < seconds{24}) {
+        auto* event = mpv_wait_event(mpv, 0.05);
+        bridge.check_error();
+        playback.process(*event, bridge.waiting_piece());
+        ASSERT_NE(event->event_id, MPV_EVENT_END_FILE);
+        const auto elapsed = Clock::now() - start;
+        // 512 KiB up front, then 256 KiB/s for 3s, 32 KiB/s for 6s and
+        // 1 MiB/s until complete. Pieces still go through libtorrent verification.
+        const double t = std::chrono::duration<double>(elapsed).count();
+        const int available = 32 + int(16 * std::min(t, 3.0) + 2 * std::clamp(t - 3, 0.0, 6.0) +
+                                       64 * std::max(t - 9, 0.0));
+        while (next < available && next <= last) {
+            handle.add_piece(lt::piece_index_t{next}, payload.data() + next * size);
+            ++next;
+        }
+        if (seek) {
+            if (event->event_id != MPV_EVENT_PLAYBACK_RESTART)
+                continue;
+            const auto seek_ms = elapsed_ms(*seek);
+            rusage usage{};
+            ASSERT_EQ(getrusage(RUSAGE_SELF, &usage), 0);
+            auto report = [&](const char* key, double value) {
+                metric(std::format("cache_{}_{}", name, key).c_str(), value);
+            };
+            report("start_ms", first_frame);
+            report("stalls", stalls);
+            report("stalled_ms", stalled_ms);
+            report("seek_ms", seek_ms);
+            report("peak_rss_kib", usage.ru_maxrss);
+            return;
+        }
+        // PLAYBACK_RESTART may precede the end of initial cache buffering.
+        if (first_frame < 0) {
+            double position = 0;
+            if (mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &position) >= 0 &&
+                position > 0)
+                first_frame = elapsed_ms(start);
+            continue;
+        }
+        if (playback.phase() == Phase::Buffering) {
+            if (!stall) {
+                stall = Clock::now();
+                ++stalls;
+            }
+        } else if (stall) {
+            stalled_ms += elapsed_ms(*stall);
+            stall.reset();
+        }
+        if (elapsed >= seconds{14} && !stall && handle.status({}).is_finished) {
+            seek = Clock::now();
+            const char* command[] = {"seek", "18", "absolute+exact", nullptr};
+            ASSERT_GE(mpv_command(mpv, command), 0);
+        }
+    }
+    FAIL() << "Timed out measuring cache profile " << name;
+}
+
+TEST_F(Benchmark, CacheDefault) { cache_profile("default", false, "1"); }
+TEST_F(Benchmark, CacheRefill) { cache_profile("refill", false, "3"); }
+TEST_F(Benchmark, CacheInitial) { cache_profile("initial", true, "3"); }
+TEST_F(Benchmark, CacheCapped) { cache_profile("capped", true, "3", true); }
 
 TEST_F(Benchmark, HeadlessDecode) {
     ASSERT_NO_FATAL_FAILURE(connect(false));
