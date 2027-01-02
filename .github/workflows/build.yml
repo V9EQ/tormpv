@@ -93,16 +93,17 @@ jobs:
         shell: pwsh
         run: |
           Expand-Archive (Get-Item dist/*.zip).FullName unpacked
-          if ((Get-ChildItem unpacked -Force).Count -ne 2 -or
+          if ((Get-ChildItem unpacked -Force).Count -ne 3 -or
               !(Test-Path unpacked/runtime/tormpv-player.dll)) { throw 'Unexpected ZIP layout' }
           $exe = (Get-Item unpacked/tormpv.exe).FullName
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $version = (Get-Item $exe).VersionInfo.ProductVersion
           if (!$version -or (& $exe --version) -ne "tormpv $version") { throw 'Missing EXE version' }
-          $script = Join-Path (Split-Path $exe) 'runtime\associations.ps1'
+          $script = (Get-Item unpacked/associations.bat).FullName
           $classes = 'HKEY_CURRENT_USER\Software\Classes'
           try {
             & $script
+            if ($LASTEXITCODE -ne 0) { throw 'Registration failed' }
             foreach ($type in @('Torrent', 'Magnet')) {
               $key = "$classes\tormpv.$type\shell\open\command"
               if ([Microsoft.Win32.Registry]::GetValue($key, '', '') -ne "`"$exe`" -- `"%1`"") {
@@ -111,6 +112,7 @@ jobs:
             }
           } finally {
             & $script -Unregister
+            if ($LASTEXITCODE -ne 0) { throw 'Unregistration failed' }
           }
           if (Test-Path 'HKCU:\Software\Classes\tormpv.Magnet') { throw 'Unregistration failed' }
           $torrent = 'build/Série 02 - 日本語.torrent'

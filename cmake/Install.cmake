@@ -1,5 +1,6 @@
 if(WIN32)
     install(TARGETS tormpv RUNTIME DESTINATION .)
+    install(FILES packaging/associations.bat DESTINATION .)
     install(TARGETS tormpv-player RUNTIME_DEPENDENCY_SET player_runtime
         RUNTIME DESTINATION runtime COMPONENT PlayerRuntime)
     install(FILES LICENSE packaging/associations.ps1 DESTINATION runtime)
