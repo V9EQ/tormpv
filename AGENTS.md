@@ -33,6 +33,23 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 - Use `-DTORMPV_TEST_LONG_STALL=ON` for 92-second late-seed checks or `-DTORMPV_TEST_GUI=ON` on a test display. Reset optional flags to `OFF` after use. Headless decoding does not test windows or hardware acceleration. Loopback timings do not predict public swarm performance.
 - Build Windows in MSYS2 CLANG64 only. Test the unpacked ZIP with only Windows directories on `PATH`. Report which platforms and checks actually ran.
 
+### Linux stress tests and measurements
+
+Use a Release build with no sanitizers or coverage instrumentation for timings:
+
+```sh
+cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=ON -DTORMPV_TEST_EXTENDED=ON
+cmake --build build/release --parallel 3
+ctest --test-dir build/release -R '^Stress\.' --no-tests=error -V
+ctest --test-dir build/release -R '^Benchmark\.' --no-tests=error -V
+cmake -S . -B build/release -DTORMPV_TEST_EXTENDED=OFF
+```
+
+`tests/extended_test.cpp` runs serially with a generated 24-second clip. It checks 500 byte seeks, 100 playlist changes, 25 player lifetimes, peer reconnections and two minutes of timed playback. The 64 MiB RSS growth check after warm-up catches large regressions, not all leaks.
+
+`METRIC` lines report headless startup from player/bridge creation to mpv's first playback restart, 50 exact cached seeks (p50/p95), and a cold stream seek to verified bytes with a 1 MiB/s seed. Newly verified bytes behind the target can be reused, so do not call them wasted bandwidth. CPU and peak RSS include the loopback seed in the test process. CPU can exceed 100% across threads. Compare like-for-like builds; timings are not CI pass criteria.
+
 ## Design constraints
 
 Use C++20, RAII and explicit ownership. Prefer documented libmpv, libtorrent and platform features. Test native support first. If insufficient, explain the gap and trade-offs and agree on the smallest extension with the user before implementing it. No duplicate state formats, extra services, blocking network calls on the player event loop or unbounded queues.

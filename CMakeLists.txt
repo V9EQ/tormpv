@@ -42,7 +42,7 @@ add_library(tormpv_core STATIC
     src/bridge.cpp src/player.cpp src/status.cpp)
 target_include_directories(tormpv_core PUBLIC src)
 target_include_directories(tormpv_core SYSTEM PUBLIC "${BOOST_INCLUDE_DIR}")
-target_link_libraries(tormpv_core PUBLIC LibtorrentRasterbar::torrent-rasterbar PRIVATE Mpv::Client)
+target_link_libraries(tormpv_core PUBLIC LibtorrentRasterbar::torrent-rasterbar Mpv::Client)
 
 add_executable(tormpv src/main.cpp)
 target_link_libraries(tormpv PRIVATE tormpv_core)
@@ -128,6 +128,20 @@ if(BUILD_TESTING)
         add_executable(tormpv_isolated_tests tests/isolated_test.cpp tests/swarm.cpp)
         target_link_libraries(tormpv_isolated_tests PRIVATE tormpv_core GTest::gtest_main)
         gtest_discover_tests(tormpv_isolated_tests PROPERTIES TIMEOUT 30)
+
+        option(TORMPV_TEST_EXTENDED "Run Linux loopback stress tests and benchmarks" OFF)
+        if(TORMPV_TEST_EXTENDED)
+            set(CLIP "${CMAKE_CURRENT_BINARY_DIR}/extended.mp4")
+            add_custom_command(OUTPUT "${CLIP}"
+                COMMAND "${FFMPEG}" -v error -nostdin -y -f lavfi
+                        -i testsrc2=size=640x360:rate=24:duration=24 -c:v mpeg4 -g 24 -q:v 4
+                        -movflags +faststart -threads 1 "${CLIP}"
+                VERBATIM)
+            add_executable(tormpv_extended_tests tests/extended_test.cpp tests/swarm.cpp "${CLIP}")
+            target_compile_definitions(tormpv_extended_tests PRIVATE FIXTURE_PATH="${CLIP}")
+            target_link_libraries(tormpv_extended_tests PRIVATE tormpv_core GTest::gtest_main)
+            gtest_discover_tests(tormpv_extended_tests PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+        endif()
 
         set(DESKTOP_ENTRY "${PROJECT_SOURCE_DIR}/packaging/tormpv.desktop")
         find_program(DESKTOP_FILE_VALIDATE desktop-file-validate)

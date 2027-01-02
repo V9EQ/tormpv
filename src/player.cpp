@@ -15,7 +15,6 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -41,8 +40,7 @@ void check(int result, const char* action) {
     if (result < 0)
         throw std::runtime_error(std::string(action) + ": " + mpv_error_string(result));
 }
-
-using Player = std::unique_ptr<mpv_handle, decltype(&mpv_terminate_destroy)>;
+} // namespace
 
 Player create_player(const Options& options, bool torrent) {
     Player player(mpv_create(), mpv_terminate_destroy);
@@ -105,6 +103,7 @@ Player create_player(const Options& options, bool torrent) {
     return player;
 }
 
+namespace {
 void show(mpv_handle* player, const std::string& text) {
     const char* command[] = {"show-text", text.c_str(), "1300", nullptr};
     check(mpv_command_async(player, 0, command), "OSD");
