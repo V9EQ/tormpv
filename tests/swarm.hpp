@@ -34,7 +34,8 @@ class Swarm : public ::testing::Test {
     Swarm();
     void SetUp() override;
     void write_torrent(lt::create_flags_t mode,
-                       const std::string& next = std::string(512 * 1024, 'x'));
+                       const std::string& next = std::string(512 * 1024, 'x'),
+                       int piece_size = 16384);
     void limit_upload(int bytes_per_second);
     void start_seed();
     void connect(bool magnet);

@@ -3,6 +3,7 @@
 #include "paths.hpp"
 
 #include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/alert.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session_handle.hpp>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -57,6 +59,12 @@ lt::add_torrent_params parse_source(const std::string& source) {
 
 lt::settings_pack network_settings() {
     lt::settings_pack settings;
+    // Tracker errors and warnings are in the error category. Avoid verbose
+    // peer, block and tracker traffic in the bounded session queue.
+    settings.set_int(lt::settings_pack::alert_mask,
+                     static_cast<std::uint32_t>(
+                         lt::alert_category::error | lt::alert_category::status |
+                         lt::alert_category::dht | lt::alert_category::performance_warning));
     // Keep seed connections when one episode finishes and the next is not yet open.
     settings.set_bool(lt::settings_pack::close_redundant_connections, false);
     settings.set_bool(lt::settings_pack::ssrf_mitigation, true);

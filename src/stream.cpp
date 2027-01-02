@@ -1,6 +1,7 @@
 #include "stream.hpp"
 #include "cache.hpp"
 #include "paths.hpp"
+#include "status.hpp"
 #include "torrent.hpp"
 
 #include <libtorrent/alert.hpp>
@@ -23,9 +24,11 @@
 namespace tormpv {
 namespace lt = libtorrent;
 
-Stream::Stream(lt::session& session, lt::torrent_handle handle, const Video& video)
-    : session_(session), handle_(std::move(handle)), info_(handle_.torrent_file()),
-      file_(video.index), size_(video.size) {
+Stream::Stream(lt::session& session, lt::torrent_handle handle, const Video& video,
+               Diagnostics* diagnostics, std::atomic<bool>* cancellation)
+    : diagnostics_(diagnostics), session_(session), handle_(std::move(handle)),
+      info_(handle_.torrent_file()), file_(video.index), size_(video.size),
+      cancelled_(cancellation ? *cancellation : local_cancelled_) {
     if (!info_ || video.index < 0 || video.index >= info_->num_files() || size_ <= 0 ||
         size_ != layout(*info_).file_size(file_))
         throw std::invalid_argument("video does not match torrent metadata");
@@ -119,7 +122,13 @@ bool Stream::load_piece(int index) {
         if (!session_.wait_for_alert(std::chrono::milliseconds{100}))
             continue;
         session_.pop_alerts(&alerts);
+        bool loaded = false;
         for (auto* alert : alerts) {
+            if (diagnostics_)
+                diagnostics_->record(*alert);
+            if (auto* dropped = lt::alert_cast<lt::alerts_dropped_alert>(alert);
+                dropped && dropped->dropped_alerts.test(lt::read_piece_alert::alert_type))
+                throw std::runtime_error("Torrent read lost: alert queue overflow");
             if (auto* error = lt::alert_cast<lt::file_error_alert>(alert);
                 error && error->handle == handle_)
                 throw CacheError("Torrent cache I/O failed: " + error->error.message());
@@ -141,8 +150,10 @@ bool Stream::load_piece(int index) {
             data_ = piece->buffer;
             data_size_ = piece->size;
             current_ = index;
-            return true;
+            loaded = true;
         }
+        if (loaded)
+            return true;
     }
     // Withdraw alert_when_available before close clears deadlines. Otherwise libtorrent
     // posts a cancellation error that a subsequent reader of this piece can receive.

@@ -14,8 +14,8 @@ namespace tormpv {
 namespace lt = libtorrent;
 
 Bridge::Bridge(lt::session& session, lt::torrent_handle handle, const lt::torrent_info& info,
-               std::optional<int> index)
-    : session_(session), handle_(std::move(handle)) {
+               std::optional<int> index, Diagnostics* diagnostics)
+    : diagnostics_(diagnostics), session_(session), handle_(std::move(handle)) {
     const auto hashes = info.info_hashes();
     std::ostringstream id;
     if (hashes.has_v2())
@@ -32,7 +32,7 @@ Bridge::Bridge(lt::session& session, lt::torrent_handle handle, const lt::torren
     }
     // Overlap startup with downloading only when mpv cannot resume a different entry.
     if (tracks_.size() == 1)
-        stream_.emplace(session_, handle_, tracks_.front().video);
+        stream_.emplace(session_, handle_, tracks_.front().video, diagnostics_, &cancelled_);
 }
 
 int Bridge::load(mpv_handle* player) {
@@ -75,8 +75,10 @@ int Bridge::open(void* data, char* uri, mpv_stream_cb_info* info) noexcept {
         !self.active_.compare_exchange_strong(idle, &track->video))
         return MPV_ERROR_LOADING_FAILED;
     try {
+        self.cancelled_ = false;
         if (!self.stream_)
-            self.stream_.emplace(self.session_, self.handle_, track->video);
+            self.stream_.emplace(self.session_, self.handle_, track->video, self.diagnostics_,
+                                 &self.cancelled_);
         std::fprintf(stderr, "Streaming: %s\n", track->video.path.c_str());
     } catch (...) {
         self.record_error();
@@ -89,7 +91,7 @@ int Bridge::open(void* data, char* uri, mpv_stream_cb_info* info) noexcept {
         return static_cast<Bridge*>(ptr)->stream_->seek(offset);
     };
     info->size_fn = [](void* ptr) noexcept { return static_cast<Bridge*>(ptr)->stream_->size(); };
-    info->cancel_fn = [](void* ptr) noexcept { static_cast<Bridge*>(ptr)->stream_->cancel(); };
+    info->cancel_fn = [](void* ptr) noexcept { static_cast<Bridge*>(ptr)->cancelled_ = true; };
     info->close_fn = [](void* ptr) noexcept { static_cast<Bridge*>(ptr)->close(); };
     return 0;
 }

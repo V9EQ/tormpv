@@ -170,6 +170,46 @@ TEST_F(Swarm, SlidesWindowAcrossAnEntireFile) {
     EXPECT_FALSE(handle.have_piece(lt::piece_index_t{400}));
 }
 
+TEST_F(Swarm, ReadsAcrossLargePiecesAndStopsAtSharedTail) {
+    constexpr int size = 16 * 1024 * 1024;
+    movie.resize(size + 1024, 'z');
+    movie.replace(size - 6, 4, "next");
+    write_torrent(lt::create_torrent::v1_only, std::string(size, 'x'), size);
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    ASSERT_EQ(handle.torrent_file()->piece_length(), size);
+    Stream stream(client, handle, playlist(videos(*handle.torrent_file())).front());
+    ASSERT_TRUE(await([&] { return handle.status({}).is_finished; }));
+    ASSERT_EQ(stream.seek(size - 10), size - 10);
+    std::array<char, 2048> buffer{};
+    ASSERT_EQ(stream.read(buffer), 4);
+    ASSERT_EQ(stream.read(buffer), 1030);
+    EXPECT_EQ(std::string_view(buffer.data(), 1030), std::string_view(movie).substr(size - 6));
+    EXPECT_EQ(stream.read(buffer), 0);
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{2}));
+}
+
+TEST_F(Swarm, ReportsHashFailureAndReadsVerifiedReplacement) {
+    ASSERT_NO_FATAL_FAILURE(start_seed());
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    Diagnostics diagnostics;
+    Stream stream(client, handle, playlist(videos(*input.ti)).front(), &diagnostics);
+    ASSERT_TRUE(await([&] { return handle.status({}).state == lt::torrent_status::downloading; }));
+    std::array<char, 100> buffer{};
+    auto read = std::async(std::launch::async, [&] { return stream.read(buffer); });
+    handle.add_piece(lt::piece_index_t{0}, std::vector<char>(input.ti->piece_length(), 'x'));
+    EXPECT_TRUE(await([&] { return diagnostics.summary() == "Hash failures: 1"; }));
+    EXPECT_FALSE(handle.have_piece(lt::piece_index_t{0}));
+    handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
+    if (read.wait_for(seconds{8}) != std::future_status::ready)
+        stream.cancel();
+    ASSERT_EQ(read.get(), 100);
+    EXPECT_EQ(std::string_view(buffer.data(), buffer.size()),
+              std::string_view(movie).substr(0, 100));
+    EXPECT_EQ(diagnostics.summary(), "Hash failures: 1");
+}
+
 TEST_F(Swarm, ReadsV2Torrent) {
     write_torrent(lt::create_torrent::v2_only);
     ASSERT_NO_FATAL_FAILURE(connect(false));
@@ -203,6 +243,33 @@ TEST_F(Swarm, CancelsBlockedReadWithoutPeers) {
     stream.cancel();
     EXPECT_EQ(read.wait_for(seconds{1}), std::future_status::ready);
     EXPECT_EQ(read.get(), -1);
+}
+
+TEST_F(Swarm, CancellationFlagOutlivesClosedStream) {
+    auto input = parse_source(source);
+    input.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(input);
+    const auto video = playlist(videos(*input.ti)).front();
+    std::atomic<bool> cancelled = false;
+    std::array<char, 8> buffer{};
+    {
+        Stream stream(client, handle, video, nullptr, &cancelled);
+        auto read = std::async(std::launch::async, [&] { return stream.read(buffer); });
+        EXPECT_EQ(read.wait_for(milliseconds{100}), std::future_status::timeout);
+        cancelled = true;
+        if (read.wait_for(seconds{1}) != std::future_status::ready) {
+            stream.cancel();
+            FAIL() << "External cancellation did not interrupt the reader";
+        }
+        EXPECT_EQ(read.get(), -1);
+        EXPECT_EQ(stream.seek(0), -1);
+        stream.release_window();
+    }
+    // A late mpv cancel notification must not need a live Stream.
+    cancelled = true;
+    cancelled = false;
+    Stream next(client, handle, video, nullptr, &cancelled);
+    EXPECT_EQ(next.seek(0), 0);
 }
 
 TEST_F(Swarm, ReopensSamePieceAfterCancellingBlockedRead) {

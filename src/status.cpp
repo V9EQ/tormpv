@@ -2,6 +2,7 @@
 #include "cache.hpp"
 #include "paths.hpp"
 
+#include <libtorrent/alert_types.hpp>
 #include <libtorrent/torrent_flags.hpp>
 
 #include <algorithm>
@@ -12,6 +13,55 @@
 
 namespace tormpv {
 namespace lt = libtorrent;
+
+void Diagnostics::record(const lt::alert& alert) {
+    switch (alert.type()) {
+    case lt::tracker_error_alert::alert_type:
+        ++tracker_errors_;
+        break;
+    case lt::tracker_warning_alert::alert_type:
+        ++tracker_warnings_;
+        break;
+    case lt::metadata_failed_alert::alert_type:
+        ++metadata_errors_;
+        break;
+    case lt::hash_failed_alert::alert_type:
+        ++hash_failures_;
+        break;
+    case lt::listen_failed_alert::alert_type:
+        ++listen_failures_;
+        break;
+    case lt::performance_alert::alert_type:
+        ++performance_warnings_;
+        break;
+    case lt::alerts_dropped_alert::alert_type:
+        ++dropped_;
+        break;
+    case lt::dht_bootstrap_alert::alert_type:
+        bootstrapped_ = true;
+        break;
+    default:
+        break;
+    }
+}
+
+std::string Diagnostics::summary() const {
+    std::string text;
+    auto add = [&](unsigned count, const char* label) {
+        if (count)
+            text += std::format("{}{}: {}", text.empty() ? "" : " · ", label, count);
+    };
+    add(tracker_errors_, "Tracker errors");
+    add(tracker_warnings_, "Tracker warnings");
+    add(metadata_errors_, "Metadata failures");
+    add(hash_failures_, "Hash failures");
+    add(listen_failures_, "Listen failures");
+    add(performance_warnings_, "Performance warnings");
+    add(dropped_, "Alert overflows");
+    if (bootstrapped_)
+        text += text.empty() ? "DHT bootstrapped" : " · DHT bootstrapped";
+    return text;
+}
 
 void check_storage(const lt::torrent_status& status) {
     if (status.errc)

@@ -40,7 +40,7 @@ void Swarm::SetUp() {
     write_torrent(lt::create_torrent::v1_only);
 }
 
-void Swarm::write_torrent(lt::create_flags_t mode, const std::string& next) {
+void Swarm::write_torrent(lt::create_flags_t mode, const std::string& next, int piece_size) {
     fs::create_directory(root.path() / "show");
     std::ofstream(root.path() / "show/a.txt") << "prefix";
     std::ofstream(root.path() / "show/b.MKV", std::ios::binary) << movie;
@@ -49,13 +49,13 @@ void Swarm::write_torrent(lt::create_flags_t mode, const std::string& next) {
     lt::create_torrent torrent({{"show/a.txt", 6},
                                 {"show/b.MKV", std::int64_t(movie.size())},
                                 {"show/c.mp4", std::int64_t(next.size())}},
-                               16384, mode);
+                               piece_size, mode);
 #else
     lt::file_storage files;
     files.add_file("show/a.txt", 6);
     files.add_file("show/b.MKV", movie.size());
     files.add_file("show/c.mp4", next.size());
-    lt::create_torrent torrent(files, 16384, mode);
+    lt::create_torrent torrent(files, piece_size, mode);
 #endif
     lt::set_piece_hashes(torrent, utf8_path(root.path()));
     auto bytes = torrent.generate_buf();

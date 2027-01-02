@@ -18,7 +18,8 @@ namespace tormpv {
 class Bridge {
   public:
     Bridge(libtorrent::session& session, libtorrent::torrent_handle handle,
-           const libtorrent::torrent_info& info, std::optional<int> index);
+           const libtorrent::torrent_info& info, std::optional<int> index,
+           Diagnostics* diagnostics = nullptr);
     int load(mpv_handle* player);
     void check_error() const;
     const Video* active_video() const { return active_.load(); }
@@ -36,9 +37,13 @@ class Bridge {
     void close() noexcept;
     void record_error() noexcept;
 
+    Diagnostics* diagnostics_;
     libtorrent::session& session_;
     libtorrent::torrent_handle handle_;
     std::vector<Track> tracks_;
+    // mpv can cancel concurrently with close. The flag belongs to the protocol
+    // registration, not the stream that close is allowed to destroy.
+    std::atomic<bool> cancelled_ = false;
     std::optional<Stream> stream_;
     // Tracks are immutable once registered, even when a callback closes the stream.
     std::atomic<const Video*> active_ = nullptr;
