@@ -5,7 +5,7 @@ Applies to the entire repository. Use English for documentation, code, comments,
 ## Workspace and safety
 
 - **Use one ignored `build/` tree.** Inspect and reuse the existing profile first. Never create top-level `build-*` directories or a new profile per task, branch or run. Use `build/dev` by default; separate incompatible toolchains or configurations only when necessary. Keep logs, fixtures, archives and staging inside `build/`. Remove temporary outputs you created after verification. Never delete someone else's build or cache without approval.
-- Do not install packages globally, run privileged installs, publish changes or use public torrents. Never commit media, real magnets, tracker credentials, session state, IDE files, local headers or build products.
+- Do not install packages globally, run privileged installs or use public torrents. Never commit media, real magnets, tracker credentials, session state, IDE files, local headers or build products.
 - Keep the app standalone. Never modify mpv, load user settings, install scripts into mpv or change desktop defaults.
 
 ## Verify from the repository root
