@@ -8,6 +8,39 @@ Applies to the entire repository. Use English for documentation, code, comments,
 - Do not install packages globally, run privileged installs or use public torrents. Never commit media, real magnets, tracker credentials, session state, IDE files, local headers or build products.
 - Keep the app standalone. Never modify mpv, load user settings, install scripts into mpv or change desktop defaults.
 
+## Commits and branches
+
+- At the start and end of a task, run `git status -sb`, `git fetch origin --tags` and `git rev-list --left-right --count main...origin/main`. The counts are local-only and remote-only commits. Fast-forward a clean, behind-only `main` with `git merge --ff-only origin/main` while on `main`. Inspect ahead or diverged history; never discard, rewrite or publish unrelated work. Report any remaining difference or inability to verify the remote.
+- Commit each completed feature, fix or documentation change after the relevant checks pass. Include a regression test per fix. Keep commits focused and buildable. Use lowercase English Conventional Commits (`fix(stream): clamp reads at the file boundary`), no trailing period. Stage only relevant changes; review `git diff --cached`, run `git diff --cached --check` and check `git status --short` before committing.
+- Integrate the original commits into `main` once. Do not duplicate them by cherry-picking between local and release branches. For a requested push or release, verify the intended commits reached `origin/main`; a local commit, tag or GitHub release alone does not update it. Never force-push `main`.
+- After integration, clean up finished task branches locally and on `origin`. For release branches, wait until publication is verified. Check `git worktree list`, open PRs and `git merge-base --is-ancestor <tip> origin/main` for each local and remote tip. Delete only known temporary branches with no active work, using `git branch -d` and `git push origin --delete <branch>`. Never delete `main`, release tags, unmerged or unfamiliar branches. Verify cleanup with `git branch -a` and `git ls-remote --heads origin`.
+
+## Release order
+
+1. Update the CMake version, help, documentation and release notes as applicable. Commit and test the release candidate. A request to prepare a release means a draft, not publication.
+2. Before publishing, integrate and push the release to `main`, fetch and verify `main` and `origin/main` point to the intended commit. Require passing native builds and quality checks for that exact commit. If integration changed the commit, refresh the artifacts and draft target.
+3. Check both archives and `SHA256SUMS`. The Windows ZIP root must contain only `tormpv.exe`, `associations.bat` and `runtime/`. Verify GUI startup without a new console, CLI output, torrent drop handling and association registration/removal in an isolated test environment.
+4. When publication is requested, publish `vX.Y.Z` from the verified commit. Confirm the remote tag resolves to that commit, the stable release is public and latest, and the uploaded assets match the checksums. Only then remove the release branch. Report the release URL, checks and local installation status.
+
+## Keep the local installation current
+
+At the start of a project task and after publishing, compare `gh release view --json tagName --jq .tagName` with `command -v tormpv` and `tormpv --version`. If a newer stable version exists, update the existing user installation as part of the task. Do not wait for a separate reminder. Never downgrade, install a draft or replace an unknown or system-managed binary. If the version, source or destination is uncertain, report the blocker.
+
+On Linux, for the existing `$HOME/.local/bin/tormpv` installation, use a clean checkout of the verified release tag and the uninstrumented Release profile, not a development branch. Building alone does not update the installed player.
+
+```sh
+cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/release --parallel 3
+ctest --test-dir build/release --parallel 3 --no-tests=error --output-on-failure
+cmake --install build/release --prefix "$HOME/.local"
+update-desktop-database "$HOME/.local/share/applications"
+command -v tormpv
+tormpv --version
+tormpv --headless build/release/fixture.mp4
+```
+
+Run the steps in order and stop on the first failure. Verify the executable on `PATH` is the updated copy and report the old and new versions. Preserve user settings and file associations.
+
 ## Verify from the repository root
 
 ```sh
@@ -63,5 +96,3 @@ Use C++20, RAII and explicit ownership. Prefer documented libmpv, libtorrent and
 - `src/stream.*`: use libtorrent file mapping and verified buffers. Keep byte offsets 64-bit and reads inside the selected file. Missing pieces are not EOF. Bound urgent deadlines, not bandwidth. Allow background downloads only for the active video. Demote stale priorities on seek and clear all requests on track close.
 - `src/player.*`: own libmpv, its event loop and isolated `watch_later`. Use native playlist selection for resume.
 - `src/bridge.*`: build stable torrent URIs and register the read-only stream protocol. Only one reader consumes session alerts. Never call mpv from stream callbacks, block cancellation on I/O or let exceptions cross the C ABI. Destroy mpv, bridge, libtorrent session and private cache directory in that order.
-
-Add a regression test per fix. Keep commits buildable and focused. Use lowercase English Conventional Commits (`fix(stream): clamp reads at the file boundary`), no trailing period. Stage only relevant files; check `git diff --cached --check` and `git status --short` before committing.
