@@ -29,6 +29,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 ```
 
 - `tests/cache_test.cpp`: locked sessions, cleanup and disk safety. `tests/network_test.cpp`: loopback binding and upload limits. `tests/torrent_test.cpp`: offline selection, paths and DHT. `tests/stream_test.cpp`: boundaries, seeks and cancellation. `tests/player_test.cpp`: libmpv playback and resume. Keep the shared `tests/swarm.*` peers on loopback, DHT/LSD/UPnP/NAT-PMP off, no trackers or web seeds. Use generated data, bounded waits and cold pieces distinct from the prefetched tail. Keep `Swarm.*` discoverable by Windows CI.
+- `tests/isolated_test.cpp`: run `ctest --test-dir build/dev -R '^Isolated\.' -V` on Linux with unprivileged user namespaces enabled. These tests use a private tmpfs and loopback interface. They skip when namespace creation is unavailable; never run the fault injections on the host network or disk. The interface test explicitly asks libtorrent to rescan after address removal, not to detect the change on its own.
 - Use `-DTORMPV_TEST_LONG_STALL=ON` for 92-second late-seed checks or `-DTORMPV_TEST_GUI=ON` on a test display. Reset optional flags to `OFF` after use. Headless decoding does not test windows or hardware acceleration. Loopback timings do not predict public swarm performance.
 - Build Windows in MSYS2 CLANG64 only. Test the unpacked ZIP with only Windows directories on `PATH`. Report which platforms and checks actually ran.
 

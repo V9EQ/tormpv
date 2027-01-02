@@ -124,6 +124,11 @@ if(BUILD_TESTING)
         PASS_REGULAR_EXPRESSION "expected a nonnegative file index" TIMEOUT 5)
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Namespace changes must never outlive an individual test process.
+        add_executable(tormpv_isolated_tests tests/isolated_test.cpp tests/swarm.cpp)
+        target_link_libraries(tormpv_isolated_tests PRIVATE tormpv_core GTest::gtest_main)
+        gtest_discover_tests(tormpv_isolated_tests PROPERTIES TIMEOUT 30)
+
         set(DESKTOP_ENTRY "${PROJECT_SOURCE_DIR}/packaging/tormpv.desktop")
         find_program(DESKTOP_FILE_VALIDATE desktop-file-validate)
         if(DESKTOP_FILE_VALIDATE)
