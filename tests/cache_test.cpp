@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 
 namespace tormpv::test {
 namespace fs = std::filesystem;
@@ -37,23 +38,48 @@ TEST(Cache, ReclaimsOnlyUnlockedSessionsInTheSelectedRoot) {
     EXPECT_NE(next.path(), active.path());
 }
 
-#ifndef _WIN32
 TEST(Cache, RecoversAfterAProcessExitsWithoutDestructors) {
-    CacheDir root(fs::temp_directory_path());
-    ASSERT_EXIT(
+    // Windows re-executes the test instead of forking. Pass only the generated
+    // ASCII directory name so the child also works with a Unicode temp path.
+    constexpr auto key = "TORMPV_TEST_CRASH_DIR";
+    std::optional<CacheDir> root;
+    if (!std::getenv(key)) {
+        root.emplace(fs::temp_directory_path());
+        const auto name = root->path().filename().string();
+#ifdef _WIN32
+        ASSERT_EQ(_putenv_s(key, name.c_str()), 0);
+#else
+        ASSERT_EQ(setenv(key, name.c_str(), 1), 0);
+#endif
+    }
+    EXPECT_EXIT(
         {
-            SessionCache session(root.path());
+            const fs::path name = std::getenv(key);
+            const auto cache = fs::temp_directory_path() / name / "crash-test";
+            // Never run recovery on pre-existing contents supplied via the environment.
+            if (name != name.filename() || !name.string().starts_with("session-") ||
+                !fs::create_directory(cache))
+                std::_Exit(1);
+            SessionCache session(cache);
             std::ofstream(session.path() / "partial") << "data";
-            std::_Exit(0);
+            std::_Exit(42);
         },
-        ::testing::ExitedWithCode(0), "");
-    ASSERT_FALSE(fs::is_empty(root.path()));
-    const auto abandoned = fs::directory_iterator(root.path())->path();
+        ::testing::ExitedWithCode(42), "");
+    ASSERT_TRUE(root);
+#ifdef _WIN32
+    _putenv_s(key, "");
+#else
+    unsetenv(key);
+#endif
+    const auto cache = root->path() / "crash-test";
+    ASSERT_FALSE(fs::is_empty(cache));
+    const auto abandoned = fs::directory_iterator(cache)->path();
     ASSERT_TRUE(fs::exists(abandoned / "data/partial"));
-    SessionCache next(root.path());
+    SessionCache next(cache);
     EXPECT_FALSE(fs::exists(abandoned));
 }
 
+#ifndef _WIN32
 TEST(Cache, SkipsSymlinkedSessionsDataAndLocks) {
     CacheDir root(fs::temp_directory_path());
     CacheDir outside(fs::temp_directory_path());
