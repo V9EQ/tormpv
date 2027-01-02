@@ -114,11 +114,25 @@ jobs:
           if (!$version -or $reported -ne "tormpv $version") { throw "Version mismatch: '$reported' vs '$version'" }
           $script = (Get-Item unpacked/associations.bat).FullName
           $classes = 'HKEY_CURRENT_USER\Software\Classes'
+          $capabilities = 'HKEY_CURRENT_USER\Software\tormpv\Capabilities'
+          # Reproduce the old bin/tormpv.exe registration, then move to the ZIP root.
+          $old = Join-Path $PWD 'build/previous copy/bin'
+          New-Item -ItemType Directory -Force "$old/runtime" | Out-Null
+          Copy-Item $exe, $script -Destination $old
+          Copy-Item unpacked/runtime/associations.ps1 -Destination "$old/runtime"
           try {
+            & "$old/associations.bat"
+            if ($LASTEXITCODE -ne 0 -or [Microsoft.Win32.Registry]::GetValue($capabilities, 'Executable', '') -ne (Join-Path $old 'tormpv.exe')) {
+              throw 'Initial registration failed'
+            }
             & $script
-            if ($LASTEXITCODE -ne 0) { throw 'Registration failed' }
-            foreach ($type in @('Torrent', 'Magnet')) {
-              $key = "$classes\tormpv.$type\shell\open\command"
+            if ($LASTEXITCODE -ne 0) { throw 'Registration upgrade failed' }
+            & "$old/associations.bat" -Unregister
+            if ($LASTEXITCODE -ne 0 -or [Microsoft.Win32.Registry]::GetValue($capabilities, 'Executable', '') -ne $exe) {
+              throw 'Expected the new copy to remain registered'
+            }
+            foreach ($type in @('tormpv.Torrent', 'tormpv.Magnet', 'Applications\tormpv.exe')) {
+              $key = "$classes\$type\shell\open\command"
               if ([Microsoft.Win32.Registry]::GetValue($key, '', '') -ne "`"$exe`" -- `"%1`"") {
                 throw "Invalid $type association"
               }

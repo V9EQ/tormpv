@@ -43,7 +43,7 @@ tormpv --interface wg0 --upload-limit 2M movie.torrent
 | Linux | `~/.cache/tormpv` | `~/.local/state/tormpv` (both respect XDG overrides) |
 | Windows | `%LOCALAPPDATA%\tormpv\Cache` | `%LOCALAPPDATA%\tormpv\State` |
 
-**Optional Windows integration:** double-click `associations.bat` next to `tormpv.exe`, then choose tormpv for `.torrent` or `magnet` in **Settings → Apps → Default apps**. Run `.\associations.bat -Unregister` in PowerShell before moving or deleting the folder. Registration is per-user and does not change defaults. If upgrading a registered 0.3.0 copy, first run `.\bin\associations.ps1 -Unregister` in the old folder.
+**Optional Windows integration:** double-click `associations.bat` next to `tormpv.exe`, then choose tormpv for `.torrent` or `magnet` in **Settings → Apps → Default apps**. After upgrading or moving tormpv, run `associations.bat` in the new folder. It updates the registered paths even if the old folder is gone. No administrator rights are needed. Registration is per-user and does not change defaults. To remove it, run `.\associations.bat -Unregister` in PowerShell from the currently registered folder.
 
 ## Build from source
 

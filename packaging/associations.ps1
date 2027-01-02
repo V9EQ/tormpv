@@ -29,12 +29,15 @@ function Remove-Value($path, $name) {
     }
 }
 
-$owner = [Microsoft.Win32.Registry]::GetValue("HKEY_CURRENT_USER\$capabilities", 'Executable', '')
-if ($owner -and $owner -ne $exe) {
-    throw "Another copy is registered: $owner. Unregister that copy first."
-}
+# Registration updates the same per-user ProgIDs in place, even after a move.
+# Only the currently registered copy may remove them.
 if ($Unregister) {
+    $owner = [Microsoft.Win32.Registry]::GetValue("HKEY_CURRENT_USER\$capabilities", 'Executable', '')
     if (!$owner) { return }
+    if ($owner -ne $exe) {
+        Write-Host 'Another copy of tormpv is registered. Nothing was removed.'
+        return
+    }
     Remove-Value $registered 'tormpv'
     Remove-Value $openWith 'tormpv.Torrent'
     foreach ($key in @($app, $file, $magnet, $capabilities)) {
