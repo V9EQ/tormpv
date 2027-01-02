@@ -162,7 +162,7 @@ static int cli(int argc, char** argv) {
 }
 
 #ifdef _WIN32
-int wmain(int argc, wchar_t** argv) {
+extern "C" __declspec(dllexport) int tormpv_main(int argc, wchar_t** argv) {
     // Bypass the ANSI code page: both magnet parameters and filenames may be Unicode.
     std::vector<std::string> args;
     for (int i = 0; i < argc; ++i)

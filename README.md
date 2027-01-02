@@ -13,7 +13,7 @@ Extract the **entire** [release archive](https://github.com/V9EQ/tormpv/releases
 | Platform | Try a local video first |
 | --- | --- |
 | Linux x86-64 | `./bin/tormpv movie.mp4` — built on Ubuntu 24.04. Requires compatible system libraries and `libmpv.so.2` (`libmpv2` on Ubuntu, `mpv-libs` on Fedora). |
-| Windows x64 | `.\bin\tormpv.exe movie.mp4` in PowerShell. Keep the DLLs beside the executable. |
+| Windows x64 | Double-click `tormpv.exe` at the root of the extracted ZIP, or run `.\tormpv.exe movie.mp4` in PowerShell. Keep the `runtime` folder next to the EXE. |
 
 Use the executable path above if `tormpv` isn't on `PATH`. Run without a source for an idle window. Drop a local `.torrent` onto the window to start playback. Dropping another torrent replaces the current session. Local media and direct media URLs bypass BitTorrent.
 
@@ -43,7 +43,7 @@ tormpv --interface wg0 --upload-limit 2M movie.torrent
 | Linux | `~/.cache/tormpv` | `~/.local/state/tormpv` (both respect XDG overrides) |
 | Windows | `%LOCALAPPDATA%\tormpv\Cache` | `%LOCALAPPDATA%\tormpv\State` |
 
-**Optional Windows integration:** from the extracted folder run ` .\bin\associations.ps1 ` in PowerShell, then choose tormpv for `.torrent` or `magnet` in **Settings → Apps → Default apps**. Run ` .\bin\associations.ps1 -Unregister ` before moving or deleting the folder. Registration is per-user and does not change defaults.
+**Optional Windows integration:** from the extracted folder run ` .\runtime\associations.ps1 ` in PowerShell, then choose tormpv for `.torrent` or `magnet` in **Settings → Apps → Default apps**. Run ` .\runtime\associations.ps1 -Unregister ` before moving or deleting the folder. Registration is per-user and does not change defaults.
 
 ## Build from source
 

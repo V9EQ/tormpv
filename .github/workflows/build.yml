@@ -93,10 +93,13 @@ jobs:
         shell: pwsh
         run: |
           Expand-Archive (Get-Item dist/*.zip).FullName unpacked
-          $exe = (Get-Item unpacked/*/bin/tormpv.exe).FullName
+          if ((Get-ChildItem unpacked -Force).Count -ne 2 -or
+              !(Test-Path unpacked/runtime/tormpv-player.dll)) { throw 'Unexpected ZIP layout' }
+          $exe = (Get-Item unpacked/tormpv.exe).FullName
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $version = (Get-Item $exe).VersionInfo.ProductVersion
           if (!$version -or (& $exe --version) -ne "tormpv $version") { throw 'Missing EXE version' }
-          $script = Join-Path (Split-Path $exe) 'associations.ps1'
+          $script = Join-Path (Split-Path $exe) 'runtime\associations.ps1'
           $classes = 'HKEY_CURRENT_USER\Software\Classes'
           try {
             & $script
@@ -110,7 +113,11 @@ jobs:
             & $script -Unregister
           }
           if (Test-Path 'HKCU:\Software\Classes\tormpv.Magnet') { throw 'Unregistration failed' }
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $torrent = 'build/Série 02 - 日本語.torrent'
+          [IO.File]::WriteAllText((Join-Path $PWD $torrent), 'd4:infod6:lengthi1e4:name8:test.mp412:piece lengthi16384e6:pieces20:12345678901234567890ee')
+          if ((& $exe --list -- $torrent) -notmatch 'test\.mp4' -or $LASTEXITCODE -ne 0) {
+            throw 'Cannot read local torrent'
+          }
           & $exe --headless 'build/Série 02 - 日本語.mp4'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & $exe --no-resume build/fixture.mp4

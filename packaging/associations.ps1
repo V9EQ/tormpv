@@ -3,7 +3,7 @@
 param([switch]$Unregister)
 
 $ErrorActionPreference = 'Stop'
-$exe = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'tormpv.exe'))
+$exe = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\tormpv.exe'))
 $command = '"{0}" -- "%1"' -f $exe
 $icon = '"{0}",0' -f $exe
 $user = [Microsoft.Win32.Registry]::CurrentUser

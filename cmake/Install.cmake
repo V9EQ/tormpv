@@ -1,9 +1,8 @@
-install(TARGETS tormpv RUNTIME_DEPENDENCY_SET player_runtime RUNTIME DESTINATION bin)
-install(FILES LICENSE README.md DESTINATION share/doc/tormpv)
-install(FILES icons/tormpv.svg DESTINATION share/doc/tormpv/icons)
-
 if(WIN32)
-    install(FILES packaging/associations.ps1 DESTINATION bin)
+    install(TARGETS tormpv RUNTIME DESTINATION .)
+    install(TARGETS tormpv-player RUNTIME_DEPENDENCY_SET player_runtime
+        RUNTIME DESTINATION runtime COMPONENT PlayerRuntime)
+    install(FILES LICENSE packaging/associations.ps1 DESTINATION runtime)
     # Normalize mixed Win32/CMake separators before filtering system DLLs.
     if(POLICY CMP0207)
         cmake_policy(SET CMP0207 NEW)
@@ -14,9 +13,18 @@ if(WIN32)
         PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
         POST_EXCLUDE_REGEXES "[Ww][Ii][Nn][Dd][Oo][Ww][Ss][\\\\/][Ss][Yy][Ss][Tt][Ee][Mm]32[\\\\/]"
         DIRECTORIES "${toolchain_bin}"
-        RUNTIME DESTINATION bin)
+        RUNTIME DESTINATION runtime COMPONENT PlayerRuntime)
+    # Exercise the same private DLL layout in the build tree and in the ZIP.
+    add_custom_command(TARGET tormpv-player POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" --install "${CMAKE_CURRENT_BINARY_DIR}"
+            --config "$<CONFIG>" --component PlayerRuntime --prefix "$<TARGET_FILE_DIR:tormpv>"
+        VERBATIM)
     set(CPACK_GENERATOR ZIP)
+    set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
 else()
+    install(TARGETS tormpv RUNTIME DESTINATION bin)
+    install(FILES LICENSE README.md DESTINATION share/doc/tormpv)
+    install(FILES icons/tormpv.svg DESTINATION share/doc/tormpv/icons)
     set(CPACK_GENERATOR TGZ)
 endif()
 
