@@ -47,7 +47,7 @@ target_link_libraries(tormpv_core PUBLIC LibtorrentRasterbar::torrent-rasterbar 
 if(WIN32)
     # Keep the entry point independent of the MinGW and media DLLs it loads.
     enable_language(C RC)
-    add_executable(tormpv packaging/launcher.c)
+    add_executable(tormpv WIN32 packaging/launcher.c)
     add_library(tormpv-player SHARED src/main.cpp)
     set_target_properties(tormpv-player PROPERTIES PREFIX "")
     add_dependencies(tormpv tormpv-player)

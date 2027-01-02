@@ -19,13 +19,25 @@ static HMODULE load_player(void) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    // Explorer needs no console. Reuse the invoking terminal without replacing pipes.
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (_fileno(stdout) < 0)
+            freopen("CONOUT$", "w", stdout);
+        if (_fileno(stderr) < 0)
+            freopen("CONOUT$", "w", stderr);
+    }
     typedef int (*entry_point)(int, wchar_t**);
     HMODULE player = load_player();
     entry_point run = player ? (entry_point)GetProcAddress(player, "tormpv_main") : NULL;
     if (!run) {
-        fprintf(stderr,
-                "tormpv: cannot load runtime (Windows error %lu). Extract the entire ZIP.\n",
-                GetLastError());
+        DWORD error = GetLastError();
+        if (_fileno(stderr) < 0 && _fileno(stdout) < 0)
+            MessageBoxW(NULL, L"Cannot load the runtime. Extract the entire ZIP.", L"tormpv",
+                        MB_ICONERROR);
+        else
+            fprintf(stderr,
+                    "tormpv: cannot load runtime (Windows error %lu). Extract the entire ZIP.\n",
+                    error);
         return 1;
     }
     return run(argc, argv);

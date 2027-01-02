@@ -13,7 +13,7 @@ Extract the **entire** [release archive](https://github.com/V9EQ/tormpv/releases
 | Platform | Try a local video first |
 | --- | --- |
 | Linux x86-64 | `./bin/tormpv movie.mp4` — built on Ubuntu 24.04. Requires compatible system libraries and `libmpv.so.2` (`libmpv2` on Ubuntu, `mpv-libs` on Fedora). |
-| Windows x64 | Double-click `tormpv.exe` at the root of the extracted ZIP, or run `.\tormpv.exe movie.mp4` in PowerShell. Keep the `runtime` folder next to the EXE. |
+| Windows x64 | Double-click `tormpv.exe` at the root of the extracted ZIP to open just the player window, or run `.\tormpv.exe movie.mp4` in PowerShell. Keep the `runtime` folder next to the EXE. |
 
 Use the executable path above if `tormpv` isn't on `PATH`. Run without a source for an idle window. Drop a local `.torrent` onto the window to start playback. Dropping another torrent replaces the current session. Local media and direct media URLs bypass BitTorrent.
 
