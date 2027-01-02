@@ -1,4 +1,5 @@
 #include "swarm.hpp"
+#include "network.hpp"
 #include "paths.hpp"
 
 #include <libtorrent/address.hpp>
@@ -59,6 +60,14 @@ void Swarm::write_torrent(lt::create_flags_t mode, const std::string& next) {
     lt::set_piece_hashes(torrent, utf8_path(root.path()));
     auto bytes = torrent.generate_buf();
     std::ofstream(native_path(source), std::ios::binary).write(bytes.data(), bytes.size());
+}
+
+void Swarm::limit_upload(int bytes_per_second) {
+    const NetworkOptions limit{"", bytes_per_second};
+    lt::settings_pack settings;
+    configure_network(settings, limit);
+    seed.apply_settings(settings);
+    configure_peer_classes(seed, limit);
 }
 
 void Swarm::start_seed() {

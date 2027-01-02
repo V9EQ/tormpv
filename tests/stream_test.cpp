@@ -7,7 +7,9 @@
 #include <libtorrent/download_priority.hpp>
 #include <libtorrent/torrent_status.hpp>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <future>
 #include <limits>
 #include <stdexcept>
@@ -42,21 +44,42 @@ TEST_F(Swarm, PromotesColdSeekBeforeTheSeedConnects) {
     auto input = parse_source(source);
     input.save_path = utf8_path(cache.path());
     handle = client.add_torrent(input);
-    Stream stream(client, handle, playlist(videos(*input.ti)).front());
+    const auto video = playlist(videos(*input.ti)).front();
+    Stream stream(client, handle, video);
     const lt::piece_index_t cold{300};
     ASSERT_FALSE(handle.have_piece(cold));
     ASSERT_EQ(handle.piece_priority(cold), lt::low_priority);
     const auto distant = 300 * 16384 + 7;
     ASSERT_EQ(stream.seek(distant), distant);
     std::array<char, 32768> buffer{};
-    auto read = std::async(std::launch::async, [&] { return stream.read(buffer); });
+    std::atomic<int> waiting{-1};
+    auto read = std::async(std::launch::async, [&] { return stream.read(buffer, &waiting); });
     EXPECT_TRUE(await([&] { return handle.piece_priority(cold) == lt::top_priority; }));
+    EXPECT_EQ(waiting.load(), int(cold));
+    const auto progress = [&] {
+        return download_progress(*input.ti, video, handle.status(lt::torrent_handle::query_pieces));
+    };
+    EXPECT_TRUE(progress().starts_with("Downloaded: 0.0 / 6.0 MiB"));
     EXPECT_EQ(handle.piece_priority(lt::piece_index_t{5}), lt::low_priority);
     handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
     if (read.wait_for(seconds{8}) != std::future_status::ready)
         stream.cancel();
     const auto n = read.get();
     ASSERT_GT(n, 0);
+    EXPECT_EQ(waiting.load(), -1);
+    // Piece 300 of 385 falls in column 31 of the 40-column byte map.
+    const auto map = progress();
+    const auto start = map.find('[');
+    ASSERT_NE(start, std::string::npos);
+    auto cells = std::string_view(map).substr(start + 1);
+    constexpr std::string_view symbols[] = {"·", "▒", "█"};
+    for (int i = 0; i < 31; ++i) {
+        const auto symbol =
+            std::ranges::find_if(symbols, [&](auto s) { return cells.starts_with(s); });
+        ASSERT_NE(symbol, std::end(symbols)) << map;
+        cells.remove_prefix(symbol->size());
+    }
+    EXPECT_TRUE(cells.starts_with("▒") || cells.starts_with("█")) << map;
     EXPECT_EQ(std::string_view(buffer.data(), n), std::string_view(movie).substr(distant, n));
     stream.release_window();
     for (const auto priority : handle.get_piece_priorities())
@@ -74,6 +97,33 @@ TEST_F(Swarm, DownloadsActiveVideoBeyondReadAheadWithoutPlayerReads) {
     stream.release_window();
     for (const auto priority : handle.get_piece_priorities())
         EXPECT_EQ(priority, lt::dont_download);
+}
+
+TEST_F(Swarm, SwitchesProgressAtASharedEpisodeBoundary) {
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    const auto info = handle.torrent_file();
+    const auto files = playlist(videos(*info));
+    ASSERT_EQ(files.size(), 2U);
+    const auto progress = [&](const Video& file) {
+        return download_progress(*info, file, handle.status(lt::torrent_handle::query_pieces));
+    };
+    {
+        Stream first(client, handle, files[0]);
+        ASSERT_TRUE(await([&] {
+            return handle.status({}).is_finished && handle.have_piece(lt::piece_index_t{300});
+        }));
+        first.release_window();
+    }
+    const auto complete = progress(files[0]);
+    EXPECT_TRUE(complete.starts_with("Downloaded: 6.0 / 6.0 MiB"));
+    // Only the last piece of the first episode overlaps the second episode.
+    const auto next = progress(files[1]);
+    EXPECT_TRUE(next.starts_with("Downloaded: 0.0 / 0.5 MiB\nFile [█·")) << next;
+    Stream second(client, handle, files[1]);
+    ASSERT_TRUE(await([&] { return handle.status({}).is_seeding; }));
+    EXPECT_TRUE(progress(files[1]).starts_with("Downloaded: 0.5 / 0.5 MiB"));
+    second.release_window();
+    EXPECT_EQ(progress(files[0]), complete);
 }
 
 TEST_F(Swarm, ReportsOnlyVerifiedBytesOfTheCurrentVideo) {

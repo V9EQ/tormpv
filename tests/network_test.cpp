@@ -1,8 +1,10 @@
 #include "network.hpp"
+#include "stream.hpp"
 #include "swarm.hpp"
 
 #include <libtorrent/address.hpp>
 #include <libtorrent/ip_filter.hpp>
+#include <libtorrent/torrent_status.hpp>
 
 #include <stdexcept>
 
@@ -40,6 +42,27 @@ TEST(Network, BindsOneInterfaceAndDoesNotLimitDownloads) {
     session.apply_settings(disconnected);
     ASSERT_TRUE(await([&] { return !session.is_listening(); }));
     EXPECT_THROW(check_interface(session, options), std::runtime_error);
+}
+
+TEST_F(Swarm, CapsActualLoopbackUploads) {
+    const int rate = parse_upload_limit("1M");
+    limit_upload(rate);
+    ASSERT_NO_FATAL_FAILURE(connect(false));
+    const auto video = playlist(videos(*handle.torrent_file())).front();
+    Stream stream(client, handle, video);
+    // Start after the handshake. Include the first sample in the budget so a
+    // transfer that finishes between two polls cannot pass as a slow one.
+    ASSERT_TRUE(await([&] { return handle.status({}).total_payload_download > 0; }));
+    const auto start = std::chrono::steady_clock::now();
+    std::int64_t received = 0;
+    ASSERT_TRUE(await([&] {
+        received = handle.status({}).total_payload_download;
+        return received >= 4 * 1024 * 1024;
+    }));
+    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+    // Allow one second of initial quota plus scheduler and polling jitter.
+    EXPECT_LE(received, rate * (elapsed.count() + 1.5));
+    stream.release_window();
 }
 
 TEST(Network, RejectsWildcardAndMultipleInterfaces) {
