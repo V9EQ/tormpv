@@ -50,6 +50,8 @@ cmake -S . -B build/release -DTORMPV_TEST_EXTENDED=OFF
 
 `METRIC` lines report headless startup from player/bridge creation to mpv's first playback restart, 50 exact cached seeks (p50/p95), and a cold stream seek to verified bytes with a 1 MiB/s seed. Newly verified bytes behind the target can be reused, so do not call them wasted bandwidth. CPU and peak RSS include the loopback seed in the test process. CPU can exceed 100% across threads. Compare like-for-like builds; timings are not CI pass criteria.
 
+`.github/workflows/quality.yml` checks formatting, static analysis, sanitizers and application coverage on code pushes and pull requests. Manual and weekly runs also collect Release benchmarks, stress results and the late-peer tests. Download the Coverage and Loopback-results artifacts from the run.
+
 ## Design constraints
 
 Use C++20, RAII and explicit ownership. Prefer documented libmpv, libtorrent and platform features. Test native support first. If insufficient, explain the gap and trade-offs and agree on the smallest extension with the user before implementing it. No duplicate state formats, extra services, blocking network calls on the player event loop or unbounded queues.

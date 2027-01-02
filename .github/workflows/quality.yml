@@ -1,0 +1,95 @@
+name: Quality checks
+on:
+  push:
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install test toolchain
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -q
+          apt-get install -y --no-install-recommends g++ cmake ninja-build pkg-config \
+            libboost-dev libtorrent-rasterbar-dev libmpv-dev libgtest-dev ffmpeg \
+            desktop-file-utils libglib2.0-bin librsvg2-bin clang-format-18 clang-tidy-18 gcovr
+      - name: Check formatting
+        run: clang-format-18 --dry-run --Werror src/*.cpp src/*.hpp tests/*.cpp tests/*.hpp
+      - name: Configure instrumented build
+        run: |
+          cmake -S . -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+            -DCMAKE_CXX_FLAGS='--coverage -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer'
+      - name: Analyze application sources
+        run: |
+          clang-tidy-18 -p build/asan -header-filter='(^|/)src/.*\.hpp$' \
+            -checks='-*,clang-analyzer-*,bugprone-use-after-move,bugprone-dangling-handle,bugprone-infinite-loop' \
+            -warnings-as-errors='*' src/*.cpp
+      - name: Run sanitizer tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          cmake --build build/asan --parallel 2
+          ctest --test-dir build/asan --parallel 2 --no-tests=error --output-on-failure
+      - name: Measure application coverage
+        run: |
+          mkdir -p build/coverage
+          gcovr --root . --filter src/ --html-details build/coverage/index.html \
+            --json-summary build/coverage/summary.json --print-summary \
+            build/asan/CMakeFiles/tormpv_core.dir build/asan/CMakeFiles/tormpv.dir \
+            | tee build/coverage/summary.txt
+          python3 -c 'import json; assert json.load(open("build/coverage/summary.json"))["line_total"] > 0'
+          echo '### Application coverage' >> "$GITHUB_STEP_SUMMARY"
+          awk '{print "    " $0}' build/coverage/summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Coverage
+          path: build/coverage/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Build extended tests without instrumentation
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DTORMPV_TEST_EXTENDED=ON -DTORMPV_TEST_LONG_STALL=ON
+          cmake --build build/release --parallel 2
+      - name: Benchmark generated video on loopback
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          ctest --test-dir build/release -R '^Benchmark\.' --no-tests=error -V | tee build/benchmarks.log
+          echo '### Loopback measurements (not public swarm performance)' >> "$GITHUB_STEP_SUMMARY"
+          awk '$2 == "METRIC" {print $3, $4}' build/benchmarks.log | tee build/metrics.txt
+          test -s build/metrics.txt
+          awk '{print "    " $0}' build/metrics.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Stress playback and wait for late peers
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          ctest --test-dir build/release -R '^(Stress\.|Swarm\.ContinuesAfterLate)' \
+            --parallel 2 --no-tests=error -V | tee build/stress.log
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        with:
+          name: Loopback-results
+          path: |
+            build/benchmarks.log
+            build/metrics.txt
+            build/stress.log
+          retention-days: 14

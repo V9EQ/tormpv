@@ -57,7 +57,7 @@ bool plain_directory(const fs::path& path) {
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) &&
            !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
 #else
-    struct stat info{};
+    struct stat info = {};
     return lstat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == geteuid();
 #endif
 }
@@ -90,7 +90,7 @@ class SessionCache::Lock {
                 throw std::system_error(errno, std::generic_category(), "opening cache lock");
             return;
         }
-        struct stat info{};
+        struct stat info = {};
         locked = fstat(fd_, &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == geteuid() &&
                  info.st_nlink == 1 && info.st_size == 0 && flock(fd_, LOCK_EX | LOCK_NB) == 0;
 #endif
