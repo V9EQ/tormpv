@@ -88,7 +88,6 @@ jobs:
         run: |
           set -euo pipefail
           ctest --test-dir build --parallel 2 --output-on-failure
-          ctest --test-dir build -R '^Swarm\.' -E 'ResumesSecondEpisode' --parallel 2 --repeat until-fail:5 --output-on-failure
       - name: Decode using only packaged DLLs and Windows
         shell: pwsh
         run: |
@@ -101,8 +100,18 @@ jobs:
           $image = [IO.File]::ReadAllBytes($exe)
           $pe = [BitConverter]::ToInt32($image, 0x3c)
           if ([BitConverter]::ToUInt16($image, $pe + 24 + 68) -ne 2) { throw 'Console EXE' }
+          # PowerShell can return immediately for GUI binaries, even inside parentheses.
+          function Run-Player([string]$arguments) {
+            $player = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -Wait `
+              -RedirectStandardOutput build/player.out -RedirectStandardError build/player.err
+            if ($player.ExitCode -ne 0) {
+              throw "Failed: $arguments ($($player.ExitCode)): $(Get-Content build/player.err -Raw)"
+            }
+            Get-Content build/player.out
+          }
           $version = (Get-Item $exe).VersionInfo.ProductVersion
-          if (!$version -or (& $exe --version) -ne "tormpv $version") { throw 'Missing EXE version' }
+          $reported = Run-Player '--version'
+          if (!$version -or $reported -ne "tormpv $version") { throw "Version mismatch: '$reported' vs '$version'" }
           $script = (Get-Item unpacked/associations.bat).FullName
           $classes = 'HKEY_CURRENT_USER\Software\Classes'
           try {
@@ -121,14 +130,12 @@ jobs:
           if (Test-Path 'HKCU:\Software\Classes\tormpv.Magnet') { throw 'Unregistration failed' }
           $torrent = 'build/Série 02 - 日本語.torrent'
           [IO.File]::WriteAllText((Join-Path $PWD $torrent), 'd4:infod6:lengthi1e4:name8:test.mp412:piece lengthi16384e6:pieces20:12345678901234567890ee')
-          if ((& $exe --list -- $torrent) -notmatch 'test\.mp4' -or $LASTEXITCODE -ne 0) {
-            throw 'Cannot read local torrent'
-          }
-          # GUI applications do not necessarily block an interactive PowerShell caller.
-          foreach ($arguments in @('--headless "build/Série 02 - 日本語.mp4"', '--no-resume build/fixture.mp4')) {
-            $player = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -Wait
-            if ($player.ExitCode -ne 0) { throw "Playback failed: $arguments" }
-          }
+          if ((Run-Player "--list -- `"$torrent`"") -notmatch 'test\.mp4') { throw 'Cannot read local torrent' }
+          Run-Player '--headless "build/Série 02 - 日本語.mp4"'
+          Run-Player '--no-resume build/fixture.mp4'
+      - name: Repeat loopback tests
+        shell: msys2 {0}
+        run: ctest --test-dir build -R '^Swarm\.' -E 'ResumesSecondEpisode' --parallel 2 --repeat until-fail:5 --output-on-failure
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Windows-${{ runner.arch }}
