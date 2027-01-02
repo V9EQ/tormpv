@@ -2,6 +2,7 @@
 
 #include "network.hpp"
 
+#include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -30,7 +31,12 @@ inline std::atomic<int> interrupted = 0;
 using Player = std::unique_ptr<mpv_handle, decltype(&mpv_terminate_destroy)>;
 Player create_player(const Options& options, bool torrent);
 void list_videos(const libtorrent::torrent_info& info);
-void play(const Options& options, libtorrent::session* session = nullptr,
-          const libtorrent::torrent_handle& handle = {});
+// Hand the next source back to the owner of the session, never to the media demuxer.
+struct TorrentDrop {
+    std::string source;
+    libtorrent::add_torrent_params params;
+};
+std::optional<TorrentDrop> play(const Options& options, libtorrent::session* session = nullptr,
+                                const libtorrent::torrent_handle& handle = {});
 
 } // namespace tormpv

@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -118,8 +119,57 @@ double number(mpv_handle* player, const char* property) {
     return value;
 }
 
-bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player, lt::session& session,
-                   const NetworkOptions& network, Diagnostics& diagnostics) {
+constexpr std::uint64_t drop_hook = 1;
+
+struct Playback {
+    // Destruction order matters: mpv closes its streams before the bridge goes away.
+    Diagnostics diagnostics;
+    std::optional<Bridge> bridge;
+    Player player{nullptr, mpv_terminate_destroy};
+    std::optional<TorrentDrop> drop;
+    mpv_event* next_event();
+    bool wait_metadata(const lt::torrent_handle& handle, lt::session& session,
+                       const NetworkOptions& network);
+    void run(const Options& options, lt::session* session, const lt::torrent_handle& handle);
+};
+
+// mpv turns a native file drop into a loadfile command. Intercept it before demux,
+// including while waiting for magnet metadata. Never start BitTorrent from a playlist.
+mpv_event* Playback::next_event() {
+    auto* mpv = player.get();
+    for (;;) {
+        auto* event = mpv_wait_event(mpv, 0.1);
+        if (event->event_id != MPV_EVENT_HOOK || event->reply_userdata != drop_hook)
+            return event;
+        const auto id = static_cast<mpv_event_hook*>(event->data)->id;
+        auto property = [mpv](const char* name) {
+            return std::unique_ptr<char, decltype(&mpv_free)>(mpv_get_property_string(mpv, name),
+                                                              mpv_free);
+        };
+        const auto path = property("path");
+        if (path && native_path(path.get()).is_absolute() && is_torrent(path.get()) &&
+            !property("playlist-path")) {
+            const char* stop[] = {"stop", nullptr};
+            check(mpv_command(mpv, stop), "stop media load");
+            try {
+                auto params = parse_source(path.get());
+                if (videos(*params.ti).empty())
+                    throw std::runtime_error("no supported video files in this torrent");
+                drop.emplace(path.get(), std::move(params));
+            } catch (const std::exception& error) {
+                std::cerr << "Cannot open torrent: " << error.what() << '\n';
+                check(mpv_set_property_string(mpv, "idle", "yes"), "stay open");
+                show(mpv, "Cannot open torrent. Drop a .torrent file containing video.");
+            }
+        }
+        check(mpv_hook_continue(mpv, id), "continue media load");
+        if (drop)
+            return nullptr;
+    }
+}
+
+bool Playback::wait_metadata(const lt::torrent_handle& handle, lt::session& session,
+                             const NetworkOptions& network) {
     auto update = Clock::now();
     std::vector<lt::alert*> alerts;
     while (!interrupted) {
@@ -137,35 +187,31 @@ bool wait_metadata(const lt::torrent_handle& handle, mpv_handle* player, lt::ses
             if (auto details = diagnostics.summary(); !details.empty())
                 message += '\n' + details;
             if (player)
-                show(player, message);
+                show(player.get(), message);
             else
                 std::cerr << message << '\n';
             update = Clock::now() + seconds{1};
         }
         if (!player)
             std::this_thread::sleep_for(milliseconds{100});
-        else if (mpv_wait_event(player, 0.1)->event_id == MPV_EVENT_SHUTDOWN)
+        else if (auto* event = next_event(); !event || event->event_id == MPV_EVENT_SHUTDOWN)
             return false;
     }
     return false;
 }
 
-struct Playback {
-    // Destruction order matters: mpv closes its streams before the bridge goes away.
-    Diagnostics diagnostics;
-    std::optional<Bridge> bridge;
-    Player player{nullptr, mpv_terminate_destroy};
-    void run(const Options& options, lt::session* session, const lt::torrent_handle& handle);
-};
-
 void Playback::run(const Options& options, lt::session* session, const lt::torrent_handle& handle) {
     auto start = Clock::now();
+    auto open_player = [&] {
+        player = create_player(options, session != nullptr);
+        check(mpv_hook_add(player.get(), drop_hook, "on_load", -10), "register drop handler");
+    };
     std::shared_ptr<const lt::torrent_info> info;
     if (session) {
         // Magnet metadata can take time. Give the user a cancellable window while waiting.
         if (!options.list && !handle.status({}).has_metadata)
-            player = create_player(options, true);
-        if (!wait_metadata(handle, player.get(), *session, options.network, diagnostics))
+            open_player();
+        if (!wait_metadata(handle, *session, options.network))
             return;
         info = handle.torrent_file();
         if (options.list)
@@ -173,7 +219,7 @@ void Playback::run(const Options& options, lt::session* session, const lt::torre
         bridge.emplace(*session, handle, *info, options.file, &diagnostics);
     }
     if (!player)
-        player = create_player(options, session != nullptr);
+        open_player();
     auto* mpv = player.get();
     std::optional<TorrentPlayback> torrent;
     if (bridge) {
@@ -193,7 +239,9 @@ void Playback::run(const Options& options, lt::session* session, const lt::torre
     int previous_wait = -1;
     auto update = Clock::now();
     while (!interrupted) {
-        auto* event = mpv_wait_event(mpv, 0.1);
+        auto* event = next_event();
+        if (!event)
+            return;
         if (bridge) {
             bridge->check_error();
             torrent->process(*event, bridge->waiting_piece());
@@ -282,10 +330,12 @@ void Playback::run(const Options& options, lt::session* session, const lt::torre
 }
 } // namespace
 
-void play(const Options& options, lt::session* session, const lt::torrent_handle& handle) {
+std::optional<TorrentDrop> play(const Options& options, lt::session* session,
+                                const lt::torrent_handle& handle) {
     Playback playback;
     try {
         playback.run(options, session, handle);
+        return std::move(playback.drop);
     } catch (const CacheError& error) {
         handle.pause();
         if (!options.headless && !interrupted) {

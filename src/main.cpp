@@ -26,7 +26,7 @@ using namespace tormpv;
 void usage() {
     std::cout << R"(Usage: tormpv [OPTIONS] [SOURCE]
 
-With no source, open an idle player window.
+With no source, open an idle player window. Drop a local .torrent onto it to play.
 Play a local .torrent, a quoted magnet link, a video file or a direct media URL.
 Torrent videos play in natural path order. Use --file to play just one.
 The active video can download in full, even when playback is paused.
@@ -108,12 +108,12 @@ Options parse_args(int argc, char** argv) {
     return options;
 }
 
-void run(const Options& options) {
-    if (!is_torrent(options.source))
-        return play(options);
-    auto params = parse_source(options.source);
-    if (options.list && params.ti)
-        return list_videos(*params.ti);
+std::optional<TorrentDrop> play_torrent(const Options& options,
+                                        libtorrent::add_torrent_params params) {
+    if (options.list && params.ti) {
+        list_videos(*params.ti);
+        return std::nullopt;
+    }
     const auto root = app_path(Directory::Cache);
     auto settings = session_settings(root);
     configure_network(settings.settings, options.network);
@@ -123,8 +123,20 @@ void run(const Options& options) {
     check_interface(session, options.network);
     configure_peer_classes(session, options.network);
     auto handle = session.add_torrent(std::move(params));
-    play(options, &session, handle);
+    auto next = play(options, &session, handle);
     save_bootstrap_nodes(root, session.session_state(libtorrent::session::save_dht_state));
+    return next;
+}
+
+void run(Options options) {
+    auto next = is_torrent(options.source) ? play_torrent(options, parse_source(options.source))
+                                           : play(options);
+    // Close the old player, bridge, session and cache before starting a replacement.
+    while (next && !interrupted) {
+        options.source = std::move(next->source);
+        options.file.reset();
+        next = play_torrent(options, std::move(next->params));
+    }
 }
 } // namespace
 

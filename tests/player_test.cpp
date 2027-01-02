@@ -16,6 +16,32 @@
 #include <stdexcept>
 
 namespace tormpv::test {
+TEST_F(Swarm, RoutesDroppedTorrentBeforeDemuxAndPlaysOverLoopback) {
+    std::ifstream fixture(FIXTURE_PATH, std::ios::binary);
+    ASSERT_TRUE(fixture);
+    movie.assign(std::istreambuf_iterator<char>(fixture), {});
+    write_torrent(lt::create_torrent::v1_only, movie);
+
+    // Bypass main's CLI dispatch: send the same loadfile command as a native drop.
+    Options options{.source = source, .file = {}, .headless = true};
+    auto drop = play(options);
+    ASSERT_TRUE(drop);
+    EXPECT_EQ(drop->source, source);
+    ASSERT_NO_FATAL_FAILURE(start_seed());
+    drop->params.save_path = utf8_path(cache.path());
+    handle = client.add_torrent(std::move(drop->params));
+    handle.connect_peer({lt::make_address("127.0.0.1"), seed.listen_port()});
+    EXPECT_FALSE(play(options, &client, handle));
+    EXPECT_TRUE(handle.status({}).is_seeding);
+}
+
+TEST_F(Swarm, DoesNotStartTorrentFromMediaPlaylist) {
+    const auto list = root.path() / "media.m3u";
+    std::ofstream(list) << "#EXTM3U\n" << source << '\n';
+    Options options{.source = utf8_path(list), .file = {}, .headless = true};
+    EXPECT_THROW(play(options), std::runtime_error);
+}
+
 TEST_F(Swarm, DecodesSelectedVideoWithLibmpv) {
     std::ifstream fixture(FIXTURE_PATH, std::ios::binary);
     ASSERT_TRUE(fixture);
